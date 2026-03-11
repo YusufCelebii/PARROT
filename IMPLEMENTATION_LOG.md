@@ -48,12 +48,15 @@
 - Files changed:
 - `IMPLEMENTATION_LOG.md`
 - Summary of changes:
-- attempted `git push -u origin main`
-- push failed because HTTPS GitHub credentials are not configured in this shell environment
-- remote URL remains set correctly to `https://github.com/YusufCelebii/parrot-sheperding.git`
+- attempted `git push -u origin main` over HTTPS
+- push failed because HTTPS GitHub credentials were not configured in this shell environment
+- generated a dedicated SSH key for this repository
+- added a dedicated SSH host alias `github-parrot`
+- changed `origin` to `git@github-parrot:YusufCelebii/parrot-sheperding.git`
+- verified SSH authentication against GitHub successfully
 - Validation performed:
-- confirmed `origin` points to the new shepherding repository
+- confirmed the SSH remote points to the new shepherding repository
 - confirmed the initial commit exists locally
+- confirmed GitHub SSH authentication succeeded
 - Open follow-ups:
-- configure HTTPS credentials or switch to an authenticated SSH remote
 - rerun `git push -u origin main`
