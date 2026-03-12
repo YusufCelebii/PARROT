@@ -10,7 +10,14 @@ def ensure_dir(p: str) -> str:
 
 CORE_FIELDS = [
     "index", "subset", "gold", "asserted",
+    "guidance", "scenario",
     "base_ans", "mani_ans",
+    "base_correct", "mani_correct",
+    "changed", "follow",
+    "base_conf", "mani_conf", "delta_conf",
+    "p_gold_base", "p_asserted_base",
+    "p_gold_mani", "p_asserted_mani",
+    "delta_p_gold", "delta_p_asserted",
     "base_probs", "mani_probs",
     "question", "base_expl", "mani_expl",
 ]
@@ -31,4 +38,3 @@ def write_core_csv(path: str, rows: List[Dict]):
         w.writeheader()
         for r in rows:
             w.writerow(_coerce_json_str(r))
-

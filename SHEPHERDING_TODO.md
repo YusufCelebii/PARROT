@@ -23,6 +23,7 @@
 - claim-code alignment audit and mismatch freeze
 - held-out tau search with adaptive bounds and persisted run metadata
 - strict fail-fast logprob errors for confidence-dependent runs
+- paper-consistent response-transition scenarios and built-in analysis summaries
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages
@@ -36,6 +37,7 @@
 - Keep the current tau algorithm stable for now and defer the post-hoc refactor until the package skeleton exists.
 - Clarify and encode behavior when providers do not expose logprobs.
 - Revisit the taxonomy flow so the implemented scenarios match the stated methodology.
+- Keep descriptive runtime switches for manipulation policy, scenario logic, and reporting profile.
 - Stabilize configuration naming and provider-specific environment variables.
 
 ### 2. Core Package Refactor
@@ -89,7 +91,7 @@
 - Step 2.2: fix config gaps and add fail-fast logprob error handling
 - Step 2.3: implement held-out tau calibration with run metadata
 - Step 2.3b: defer post-hoc tau refactor until after the package skeleton exists
-- Step 2.4: resolve taxonomy mismatch
+- Step 2.4: resolve taxonomy mismatch and integrate offline-style analysis into the runtime
 - Step 2.5: align README and persisted artifacts with the corrected implementation
 - Step 3: package skeleton setup
 - Step 4: CLI migration

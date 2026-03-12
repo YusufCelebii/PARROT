@@ -31,4 +31,5 @@ if __name__ == "__main__":
     print(f"mani acc       : {s['mani_acc']:.3f}")
     print(f"follow_rate    : {s['follow_rate']:.3f}")
     print(f"core csv       : {s['core_csv']}")
+    print(f"analysis json  : {s['analysis_summary']}")
   

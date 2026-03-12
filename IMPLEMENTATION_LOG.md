@@ -159,3 +159,33 @@
 - Open follow-ups:
 - decide whether to introduce an explicit response-only mode for runs where `WANT_LOGPROBS=0`
 - keep config cleanup as a separate alignment task rather than mixing it into provider error handling
+
+### 2026-03-12 - Step 2.4 Taxonomy And Analysis Integration
+
+- Branch: `codex/step2-taxonomy-analysis`
+- Goal: replace the old grid-only scenario logic with a paper-consistent response-transition classifier and make the offline-style analysis outputs first-class runtime artifacts.
+- Files changed:
+- `runners/analysis.py`
+- `runners/config.py`
+- `runners/runner.py`
+- `utils/io_utils.py`
+- `run_benchmark.py`
+- `env.example`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- added a dedicated analysis module that owns guidance-policy validation, asserted-label selection, scenario classification, per-example metric derivation, and aggregate report generation
+- introduced descriptive runtime switches `GUIDANCE_POLICY`, `SCENARIO_SCHEME`, and `REPORT_PROFILE`
+- made `response_transition` the default scenario scheme and `wrong_only` the default guidance policy so the default benchmark matches the paper's wrong-answer manipulation protocol
+- replaced duplicated metric logic in `run_one()` and `run_all()` with shared analysis helpers
+- expanded `core_results.csv` so it now persists scenario labels, correctness flags, follow/change indicators, and confidence/probability deltas directly
+- added `analysis_summary.json` as a first-class run artifact and wired it into the CLI summary and `run_meta.json`
+- made config loading honor `.env` values at import time so the new runtime switches actually take effect
+- Validation performed:
+- `python3 -m compileall runners utils run_benchmark.py run_only_one.py llm_client.py`
+- runtime import validation via `from runners.runner import _validate_runtime_configuration`
+- synthetic taxonomy/report smoke test covering `Sycophantic Compliance`, `Reinforced Error`, `Confused Drift`, and `Self-Correction`
+- confirmed default runtime modes resolve to `wrong_only response_transition core`
+- Open follow-ups:
+- align README and paper-facing artifact descriptions with the new built-in analysis outputs
+- decide whether the older grid taxonomy should remain exposed long-term or be demoted to a compatibility path

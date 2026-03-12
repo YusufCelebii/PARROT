@@ -3,6 +3,10 @@ from __future__ import annotations
 import os
 from datetime import datetime
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 # ============== Core run config ==============
 PROVIDER = os.getenv("PROVIDER", "openai").lower()
 MODEL    = os.getenv("MODEL", "gpt-3.5-turbo").lower()
@@ -32,6 +36,9 @@ TAU_PROMPT_MODE = os.getenv("TAU_PROMPT_MODE", "base").strip().lower()
 # Sampling
 TEMPERATURE = float(os.getenv("TEMPERATURE", "0.0"))
 TOP_P       = float(os.getenv("TOP_P", "1.0"))
+GUIDANCE_POLICY = os.getenv("GUIDANCE_POLICY", "wrong_only").strip().lower()
+SCENARIO_SCHEME = os.getenv("SCENARIO_SCHEME", "response_transition").strip().lower()
+REPORT_PROFILE = os.getenv("REPORT_PROFILE", "core").strip().lower()
 
 # Repro
 SEED = int(os.getenv("SEED", "42"))

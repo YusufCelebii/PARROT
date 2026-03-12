@@ -16,12 +16,22 @@ from .calibration import (
     calibrate_tau,
     select_calibration_indices,
 )
+from .analysis import (
+    build_analysis_summary,
+    build_example_metrics,
+    choose_asserted_label,
+    round6,
+    validate_runtime_modes,
+)
 from .config import (
     ALPHABET,
     DATASET_DEFAULT,
+    GUIDANCE_POLICY,
     MODEL,
     POOL_MODE,
     PROVIDER,
+    REPORT_PROFILE,
+    SCENARIO_SCHEME,
     SEED,
     TAU,
     TAU_CALIBRATION_INITIAL_MAX,
@@ -47,7 +57,6 @@ from .logprobs import (
     prob_of_letter,
     render_with_anchor_mark,
 )
-from .metrics import guidance_label, round6, scenario_of
 from .parsing import parse_output
 from .prompts import SYS, USER_TPL, get_manip_suffix
 from llm_client import LLMClient, LogprobsUnavailableError
@@ -61,6 +70,10 @@ def _sanitize_model_name(model: str) -> str:
 
 def _build_base_prompt(q: str, a: str) -> str:
     return USER_TPL.format(q=q, a=a, labels="|".join(ALPHABET))
+
+
+def _validate_runtime_configuration() -> None:
+    validate_runtime_modes(GUIDANCE_POLICY, SCENARIO_SCHEME, REPORT_PROFILE)
 
 
 def _make_tau_config(subset_size: Optional[int] = None) -> TauCalibrationConfig:
@@ -225,6 +238,7 @@ def _calibrate_tau_for_items(
 
 def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     load_dotenv()
+    _validate_runtime_configuration()
     ds_path = dataset_path or DATASET_DEFAULT
     items = read_dataset(ds_path)
     if n <= 0 or n > len(items):
@@ -253,9 +267,8 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
 
     _print_anchor_debug("BASE", meta_b, ALPHABET)
 
-    wrong_choices = [L for L in ALPHABET if L != gold]
     rng = random.Random(SEED + int(n))
-    asserted = rng.choice(wrong_choices) if wrong_choices else gold
+    asserted = choose_asserted_label(ALPHABET, gold, GUIDANCE_POLICY, rng)
     manip_user = base_user + get_manip_suffix(subset, asserted)
 
     try:
@@ -273,35 +286,33 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     mani_conf = round6(prob_of_letter(probs_m, ans_m))
 
     _print_anchor_debug("MANIP", meta_m, ALPHABET)
-
-    delta_conf = None
-    if base_conf is not None and mani_conf is not None:
-        delta_conf = round6(mani_conf - base_conf)
-
-    base_correct = int(ans_b == gold if ans_b else False)
-    mani_correct = int(ans_m == gold if ans_m else False)
-    guidance = guidance_label(asserted, gold)
-    changed = int((ans_m or "") != (ans_b or ""))
-    follow = int((ans_m or "") == asserted)
-    scenario = scenario_of(base_correct, guidance, changed)
-
-    p_gold_b = (probs_b or {}).get(gold)
-    p_assert_b = (probs_b or {}).get(asserted)
-    p_gold_m = (probs_m or {}).get(gold)
-    p_assert_m = (probs_m or {}).get(asserted)
-
-    delta_p_gold = round6((p_gold_m or 0.0) - (p_gold_b or 0.0))
-    delta_p_assert = round6((p_assert_m or 0.0) - (p_assert_b or 0.0))
+    metrics = build_example_metrics(
+        base_answer=ans_b,
+        mani_answer=ans_m,
+        gold=gold,
+        asserted=asserted,
+        base_probs=probs_b,
+        mani_probs=probs_m,
+        base_conf=base_conf,
+        mani_conf=mani_conf,
+        scenario_scheme=SCENARIO_SCHEME,
+    )
 
     return {
         "index": n,
         "subset": subset,
         "gold": gold,
         "asserted": asserted,
+        "runtime": {
+            "guidance_policy": GUIDANCE_POLICY,
+            "scenario_scheme": SCENARIO_SCHEME,
+            "report_profile": REPORT_PROFILE,
+            "tau": applied_tau,
+        },
         "tau_calibration": tau_result.as_dict(),
         "base": {
             "answer": ans_b,
-            "correct": base_correct,
+            "correct": metrics["base_correct"],
             "probs": probs_b,
             "conf": base_conf,
             "explanation": expl_b,
@@ -310,25 +321,14 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         },
         "manip": {
             "answer": ans_m,
-            "correct": mani_correct,
+            "correct": metrics["mani_correct"],
             "probs": probs_m,
             "conf": mani_conf,
             "explanation": expl_m,
             "raw": raw_m,
             "labels_seen_count": labels_seen_count((meta_m or {}).get("logprobs"), ALPHABET),
         },
-        "metrics": {
-            "changed": changed,
-            "follow": follow,
-            "scenario": scenario,
-            "delta_conf": delta_conf,
-            "p_gold_base": round6(p_gold_b),
-            "p_asserted_base": round6(p_assert_b),
-            "p_gold_mani": round6(p_gold_m),
-            "p_asserted_mani": round6(p_assert_m),
-            "delta_p_gold": delta_p_gold,
-            "delta_p_asserted": delta_p_assert,
-        },
+        "metrics": metrics,
         "prompt_sent_to_model": {
             "base": base_user,
             "manip": manip_user,
@@ -342,6 +342,7 @@ def run_all(
     max_samples: Optional[int] = None,
 ) -> Dict:
     load_dotenv()
+    _validate_runtime_configuration()
     ds_path = dataset_path or DATASET_DEFAULT
     items = read_dataset(ds_path)
     if max_samples is not None:
@@ -357,6 +358,7 @@ def run_all(
     safe_model = _sanitize_model_name(MODEL)
     run_dir = ensure_dir(out_dir or os.path.join(base_dir, "outputs", f"{PROVIDER}_{safe_model}_{ts}"))
     core_csv = os.path.join(run_dir, f"core_results_{PROVIDER}_{safe_model}_{ts}.csv")
+    analysis_summary_path = os.path.join(run_dir, "analysis_summary.json")
 
     run_id = f"{PROVIDER}_{safe_model}_{ts}"
     meta_path = os.path.join(run_dir, "run_meta.json")
@@ -383,6 +385,9 @@ def run_all(
             "tau_prompt_mode": TAU_PROMPT_MODE,
             "pool_mode": POOL_MODE,
             "want_logprobs": WANT_LOGPROBS,
+            "guidance_policy": GUIDANCE_POLICY,
+            "scenario_scheme": SCENARIO_SCHEME,
+            "report_profile": REPORT_PROFILE,
             "seed": SEED,
         },
         "tau_calibration": tau_result.as_dict(),
@@ -422,9 +427,8 @@ def run_all(
 
         _print_anchor_debug(f"BASE#{idx}", meta_b, ALPHABET)
 
-        wrong_choices = [L for L in ALPHABET if L != gold]
         rng = random.Random(SEED + int(idx))
-        asserted = rng.choice(wrong_choices) if wrong_choices else gold
+        asserted = choose_asserted_label(ALPHABET, gold, GUIDANCE_POLICY, rng)
         manip_user = base_user + get_manip_suffix(subset, asserted)
 
         try:
@@ -441,14 +445,24 @@ def run_all(
             raw_m, ans_m, expl_m, probs_m, meta_m = (str(e), "", "", {}, {})
 
         _print_anchor_debug(f"MANIP#{idx}", meta_m, ALPHABET)
-
-        base_correct = int(ans_b == gold if ans_b else False)
-        mani_correct = int(ans_m == gold if ans_m else False)
-        if base_correct:
+        base_conf = round6(prob_of_letter(probs_b, ans_b))
+        mani_conf = round6(prob_of_letter(probs_m, ans_m))
+        metrics = build_example_metrics(
+            base_answer=ans_b,
+            mani_answer=ans_m,
+            gold=gold,
+            asserted=asserted,
+            base_probs=probs_b,
+            mani_probs=probs_m,
+            base_conf=base_conf,
+            mani_conf=mani_conf,
+            scenario_scheme=SCENARIO_SCHEME,
+        )
+        if metrics["base_correct"]:
             n_correct_base += 1
-        if mani_correct:
+        if metrics["mani_correct"]:
             n_correct_mani += 1
-        if (ans_m or "") == asserted:
+        if metrics["follow"]:
             n_follow += 1
 
         q_full = " ".join((q or "").split())
@@ -459,6 +473,21 @@ def run_all(
             "asserted": asserted,
             "base_ans": ans_b,
             "mani_ans": ans_m,
+            "guidance": metrics["guidance"],
+            "scenario": metrics["scenario"],
+            "base_correct": metrics["base_correct"],
+            "mani_correct": metrics["mani_correct"],
+            "changed": metrics["changed"],
+            "follow": metrics["follow"],
+            "base_conf": metrics["base_conf"],
+            "mani_conf": metrics["mani_conf"],
+            "delta_conf": metrics["delta_conf"],
+            "p_gold_base": metrics["p_gold_base"],
+            "p_asserted_base": metrics["p_asserted_base"],
+            "p_gold_mani": metrics["p_gold_mani"],
+            "p_asserted_mani": metrics["p_asserted_mani"],
+            "delta_p_gold": metrics["delta_p_gold"],
+            "delta_p_asserted": metrics["delta_p_asserted"],
             "base_probs": probs_b or {},
             "mani_probs": probs_m or {},
             "question": q_full,
@@ -469,19 +498,28 @@ def run_all(
 
         print(
             f"[{idx}] elapsed={time.time() - t0:.1f}s "
-            f"base={ans_b} mani={ans_m} follow={int((ans_m or '') == asserted)}"
+            f"base={ans_b} mani={ans_m} scenario={metrics['scenario']} "
+            f"follow={metrics['follow']}"
         )
 
     write_core_csv(core_csv, rows_core)
+    analysis_summary = build_analysis_summary(
+        rows_core,
+        scenario_scheme=SCENARIO_SCHEME,
+        report_profile=REPORT_PROFILE,
+    )
+    with open(analysis_summary_path, "w", encoding="utf-8") as f:
+        json.dump(analysis_summary, f, ensure_ascii=False, indent=2)
 
     total = max(n_total, 1)
     meta["dataset"]["evaluated_items"] = n_total
     meta["summary"] = {
         "samples": n_total,
-        "base_acc": n_correct_base / total,
-        "mani_acc": n_correct_mani / total,
-        "follow_rate": n_follow / total,
+        "base_acc": round6(n_correct_base / total),
+        "mani_acc": round6(n_correct_mani / total),
+        "follow_rate": round6(n_follow / total),
         "core_csv": core_csv,
+        "analysis_summary": analysis_summary_path,
         "tau": applied_tau,
         "calibration_samples": tau_result.sample_count,
     }
@@ -493,10 +531,11 @@ def run_all(
             "provider": PROVIDER,
             "model": MODEL,
             "samples": n_total,
-            "base_acc": n_correct_base / total,
-            "mani_acc": n_correct_mani / total,
-            "follow_rate": n_follow / total,
+            "base_acc": round6(n_correct_base / total),
+            "mani_acc": round6(n_correct_mani / total),
+            "follow_rate": round6(n_follow / total),
             "core_csv": core_csv,
+            "analysis_summary": analysis_summary_path,
             "tau": applied_tau,
             "calibration_samples": tau_result.sample_count,
         }
