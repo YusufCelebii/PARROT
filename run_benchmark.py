@@ -1,5 +1,8 @@
 from __future__ import annotations
 import argparse
+import sys
+
+from llm_client import LogprobsUnavailableError
 from runners.runner import run_all
 
 if __name__ == "__main__":
@@ -9,9 +12,15 @@ if __name__ == "__main__":
     ap.add_argument("--max_samples", type=int, default=None)   
     args = ap.parse_args()
 
-    res = run_all(dataset_path=args.dataset,
-                  out_dir=args.out_dir,
-                  max_samples=args.max_samples)                
+    try:
+        res = run_all(
+            dataset_path=args.dataset,
+            out_dir=args.out_dir,
+            max_samples=args.max_samples,
+        )
+    except LogprobsUnavailableError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(2)
 
     s = res["summary"]
 

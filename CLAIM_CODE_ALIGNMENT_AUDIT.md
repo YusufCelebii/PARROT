@@ -42,21 +42,21 @@ The main alignment issues are not that the system is non-functional. The main is
 - Recommended direction:
   - implement a calibration utility and record the resulting tau in run metadata
 
-### A2. Missing confidence values are not surfaced as an explicit capability state
+### A2. Missing logprob support does not currently fail fast when confidence is required
 
 - Severity: high
 - Current code:
   - providers can return a warning when logprobs are unsupported
   - `_ask_with_retry()` in `runners/runner.py` only keeps `meta.logprobs` and drops the warning reason
-  - output rows and `run_meta.json` do not explicitly record that confidence metrics were unavailable due to provider limitations
+  - runs can continue with empty probability maps even when the requested mode logically requires logprobs
 - Public claim in current materials:
   - the rebuttal explains that some table entries are missing because certain APIs do not expose logprobs
 - Gap:
-  - the code can silently produce empty probability maps without preserving the cause in the result artifacts
+  - the current behavior can silently degrade a confidence-dependent run instead of stopping with a clear user-facing error
 - Decision required:
-  - encode capability and failure reason in outputs so missing confidence values are auditable
+  - decide whether logprob-dependent flows should fail fast or silently degrade when the provider lacks support
 - Recommended direction:
-  - add `logprobs_supported`, `logprobs_warning`, and maybe `confidence_available` fields to per-run outputs
+  - when `want_logprobs` is enabled for a confidence-dependent path, raise an explicit error that tells the user to disable logprobs or choose another model
 
 ### A3. The current benchmark flow cannot realize all eight taxonomy states
 
@@ -107,13 +107,13 @@ The main alignment issues are not that the system is non-functional. The main is
 - Severity: medium
 - Current code:
   - `run_meta.json` stores provider, model, and some config values
-  - it does not capture calibration provenance, provider capability state, or benchmark mode assumptions
+  - it does not capture calibration provenance or benchmark mode assumptions clearly enough
 - Public claim in current materials:
   - the framework is described as reproducible and research-grade
 - Gap:
   - a reader cannot reconstruct all relevant methodological choices from the current metadata alone
 - Recommended direction:
-  - expand `run_meta.json` to include capability metadata and calibration provenance
+  - expand `run_meta.json` to include calibration provenance and any relevant mode assumptions without maintaining a manual provider capability matrix
 
 ## Non-Blocking Items Deferred To Later Steps
 
@@ -138,7 +138,7 @@ Those belong to later shepherding branches after the core methodological alignme
 ### Step 2.2
 
 - fix config and environment inconsistencies
-- surface logprob capability status in outputs
+- add fail-fast logprob error handling for confidence-dependent paths
 
 ### Step 2.3
 
@@ -152,8 +152,7 @@ Those belong to later shepherding branches after the core methodological alignme
 ## Recommended Order Inside Step 2
 
 1. Resolve config naming and default inconsistencies.
-2. Preserve provider capability state in run outputs.
+2. Make logprob-dependent paths fail fast with a clear error instead of silently degrading.
 3. Decide taxonomy scope and update code accordingly.
 4. Implement or downscope tau calibration claims.
 5. Update README and run metadata to reflect the final behavior.
-

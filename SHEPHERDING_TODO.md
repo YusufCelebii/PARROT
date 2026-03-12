@@ -16,12 +16,24 @@
 3. Turn PARROT into an installable and documented Python package.
 4. Keep every revision step traceable with branches, commits, and written notes.
 
+## Status Snapshot
+
+- Done:
+- repository bootstrap and separate shepherding git history
+- claim-code alignment audit and mismatch freeze
+- held-out tau search with adaptive bounds and persisted run metadata
+- strict fail-fast logprob errors for confidence-dependent runs
+- Deferred until the package skeleton is in place:
+- post-hoc / offline tau fitting flow
+- separating `run`, `calibrate`, and `report` into explicit package stages
+- optional raw log-mass shift metrics that sit alongside tau-smoothed probability metrics
+
 ## Workstreams
 
 ### 1. Claim-Code Alignment
 
 - Audit all paper claims against the current implementation.
-- Fix `tau` handling and document the exact calibration protocol.
+- Keep the current tau algorithm stable for now and defer the post-hoc refactor until the package skeleton exists.
 - Clarify and encode behavior when providers do not expose logprobs.
 - Revisit the taxonomy flow so the implemented scenarios match the stated methodology.
 - Stabilize configuration naming and provider-specific environment variables.
@@ -50,14 +62,16 @@
 
 ## Recommended Execution Order
 
-1. Fix claim-code alignment issues.
-2. Refactor into a package structure.
+1. Finish the remaining claim-code alignment items except the deferred post-hoc tau refactor.
+2. Build the package skeleton and move the codebase toward a `src/` layout.
 3. Add CLI and unified config flow.
-4. Add task abstraction.
-5. Add open-ended evaluation support.
-6. Add base-vs-SFT comparison support.
-7. Add tests and reproducibility assets.
-8. Finalize packaging, release, and documentation.
+4. Add strict logprob error semantics and stable output schema.
+5. Add task abstraction.
+6. Add open-ended evaluation support.
+7. Add base-vs-SFT comparison support.
+8. Add tests and reproducibility assets.
+9. Revisit tau as an offline post-hoc analysis stage once the package skeleton is stable.
+10. Finalize packaging, release, and documentation.
 
 ## Branch Workflow
 
@@ -72,10 +86,14 @@
 - Step 1: repository bootstrap for the shepherding workspace
 - Step 2: claim-code alignment audit and fixes
 - Step 2.1: write the claim-code alignment audit and freeze the mismatch list
-- Step 2.2: fix config and provider-capability visibility gaps
+- Step 2.2: fix config gaps and add fail-fast logprob error handling
 - Step 2.3: implement held-out tau calibration with run metadata
+- Step 2.3b: defer post-hoc tau refactor until after the package skeleton exists
 - Step 2.4: resolve taxonomy mismatch
 - Step 2.5: align README and persisted artifacts with the corrected implementation
 - Step 3: package skeleton setup
 - Step 4: CLI migration
 - Step 5: task abstraction design
+- Step 6: open-ended evaluation support
+- Step 7: base-vs-SFT comparison support
+- Step 8: tests and reproducibility packaging

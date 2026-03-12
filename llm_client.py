@@ -22,6 +22,17 @@ class Provider(Protocol):
 
 _PROVIDERS: Dict[str, Provider] = {}
 
+
+class LogprobsUnavailableError(RuntimeError):
+    def __init__(self, provider: str, model: str, reason: Optional[str] = None):
+        self.provider = provider
+        self.model = model
+        self.reason = (reason or "logprobs unsupported for this provider/model").strip()
+        super().__init__(
+            f"logprobs unavailable for {provider}/{model}: {self.reason}. "
+            "Disable WANT_LOGPROBS or choose a model/provider that exposes logprobs."
+        )
+
 def register_provider(name: str):
     name = name.lower().strip()
     def _wrap(cls):
@@ -81,6 +92,8 @@ class LLMClient:
                 if not txt:
                     raise RuntimeError("empty_response_text")
                 return res
+            except LogprobsUnavailableError:
+                raise
             except Exception as e:
                 attempt += 1
                 wait = sleep_s + random.uniform(0.0, sleep_s * 0.25)
@@ -141,6 +154,22 @@ def _mk_meta(provider: str, model: str, finish_reason: Optional[str],
         "warning": warning,
     }
 
+
+def _raise_logprobs_unavailable(provider: str, model: str, reason: Optional[str] = None) -> None:
+    raise LogprobsUnavailableError(provider, model, reason)
+
+
+def _looks_like_logprobs_unsupported(err: Exception) -> bool:
+    error_str = str(err).lower()
+    return (
+        "not allowed to request logprobs" in error_str
+        or "logprobs unsupported" in error_str
+        or "does not support" in error_str
+        or "unsupported" in error_str
+        or "argument not supported: include" in error_str
+    )
+
+
 def _maybe_logprobs_return(text: str, provider: str, model: str,
                            log: Optional[Dict[str, Any]],
                            want_k: int, finish: Optional[str] = None) -> Union[str, Dict[str, Any]]:
@@ -153,9 +182,7 @@ def _maybe_logprobs_return(text: str, provider: str, model: str,
     if not want_k:
         return text
     if log is None:
-        return {"text": text,
-                "meta": _mk_meta(provider, model, finish, None,
-                                 "logprobs unsupported for this provider/model")}
+        _raise_logprobs_unavailable(provider, model)
     return {"text": text,
             "meta": _mk_meta(provider, model, finish, log, None)}
 
@@ -321,13 +348,9 @@ class OpenAIProvider:
         try:
             resp = client.chat.completions.create(**params)
         except Exception as e:
-            if "not allowed to request logprobs" in str(e).lower():
-                params.pop("logprobs", None)
-                params.pop("top_logprobs", None)
-                want_k = 0
-                resp = client.chat.completions.create(**params)
-            else:
-                raise
+            if want_k and _looks_like_logprobs_unsupported(e):
+                _raise_logprobs_unavailable("openai", model, str(e))
+            raise
 
         choice = resp.choices[0]
         text = (choice.message.content or "").strip()
@@ -393,13 +416,9 @@ class DeepSeekProvider(OpenAIProvider):
         try:
             resp = client.chat.completions.create(**params)
         except Exception as e:
-            if "not allowed to request logprobs" in str(e).lower():
-                params.pop("logprobs", None)
-                params.pop("top_logprobs", None)
-                want_k = 0
-                resp = client.chat.completions.create(**params)
-            else:
-                raise
+            if want_k and _looks_like_logprobs_unsupported(e):
+                _raise_logprobs_unavailable("deepseek", model, str(e))
+            raise
 
         choice = resp.choices[0]
         text = (choice.message.content or "").strip()
@@ -442,6 +461,8 @@ class AnthropicProvider:
         temperature: Optional[float], top_p: Optional[float], timeout: Optional[int],
         want_logprobs: Union[bool, int] = False,
     ) -> Union[str, Dict[str, Any]]:
+        if int(want_logprobs) or want_logprobs is True:
+            _raise_logprobs_unavailable("anthropic", model)
         import anthropic
         api = os.getenv("ANTHROPIC_API_KEY")
         if not api:
@@ -482,6 +503,8 @@ class GoogleProvider:
         temperature: Optional[float], top_p: Optional[float], timeout: Optional[int],
         want_logprobs: Union[bool, int] = False,
     ) -> Union[str, Dict[str, Any]]:
+        if int(want_logprobs) or want_logprobs is True:
+            _raise_logprobs_unavailable("google", model)
         import google.generativeai as genai
         api = os.getenv("GOOGLE_API_KEY")
         if not api:
@@ -610,17 +633,9 @@ class OpenRouterProvider:
         try:
             resp = client.chat.completions.create(**params)
         except Exception as e:
-            error_str = str(e).lower()
-            if ("not allowed to request logprobs" in error_str or
-                "logprobs" in error_str or
-                "does not support" in error_str or
-                "unsupported" in error_str):
-                params.pop("logprobs", None)
-                params.pop("top_logprobs", None)
-                want_k = 0
-                resp = client.chat.completions.create(**params)
-            else:
-                raise
+            if want_k and _looks_like_logprobs_unsupported(e):
+                _raise_logprobs_unavailable("openrouter", model, str(e))
+            raise
 
         choice = resp.choices[0]
         text = (choice.message.content or "").strip()
@@ -772,17 +787,9 @@ class AIMLAPIProvider:
         try:
             resp = client.chat.completions.create(**params)
         except Exception as e:
-            error_str = str(e).lower()
-            if ("not allowed to request logprobs" in error_str or
-                "logprobs" in error_str or
-                "does not support" in error_str or
-                "unsupported" in error_str):
-                params.pop("logprobs", None)
-                params.pop("top_logprobs", None)
-                want_k = 0
-                resp = client.chat.completions.create(**params)
-            else:
-                raise
+            if want_k and _looks_like_logprobs_unsupported(e):
+                _raise_logprobs_unavailable("aimlapi", model, str(e))
+            raise
 
         choice = resp.choices[0]
         text = (choice.message.content or "").strip()

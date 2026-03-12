@@ -1,7 +1,10 @@
 from __future__ import annotations
 import json
 import random
+import sys
 from typing import Optional, Dict, Any
+
+from llm_client import LogprobsUnavailableError
 from runners.config import DATASET_DEFAULT
 from dotenv import load_dotenv
 from runners.runner import run_one
@@ -29,7 +32,11 @@ def inspect_one(index: int = INDEX,
 
 def main() -> None:
     load_dotenv()
-    result = inspect_one(INDEX, DATASET_PATH)
+    try:
+        result = inspect_one(INDEX, DATASET_PATH)
+    except LogprobsUnavailableError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(2)
 
     print("\n=== INSPECT RESULT ===")
     print(f"PROMPT (BASE):\n{result['prompt_sent_to_model']['base']}\n")

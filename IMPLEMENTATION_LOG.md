@@ -72,7 +72,7 @@
 - Summary of changes:
 - created a dedicated audit document listing the highest-priority claim-code gaps
 - separated Step 2 into smaller substeps so each can be handled on its own branch if needed
-- identified the highest-priority alignment issues as tau calibration, missing logprob capability visibility, taxonomy reachability, config inconsistency, and missing persisted debug artifacts
+- identified the highest-priority alignment issues as tau calibration, missing strict logprob failure semantics, taxonomy reachability, config inconsistency, and missing persisted debug artifacts
 - Validation performed:
 - reviewed current code paths for config, runner, outputs, and provider behavior
 - compared the code against the rebuttal and shepherd-plan commitments
@@ -130,3 +130,32 @@
 - Validation performed:
 - `python3 -m compileall runners utils run_benchmark.py run_only_one.py llm_client.py mmlu_prepare.py`
 - synthetic tau calibration smoke test covering adaptive upper-bound expansion and early stopping
+- Open follow-ups:
+- keep the current adaptive tau algorithm as the working baseline for now
+- revisit post-hoc / offline tau fitting after the package skeleton and analysis stages are separated
+
+### 2026-03-12 - Step 2.2 Strict Logprob Errors
+
+- Branch: `codex/step2-logprob-errors`
+- Goal: replace silent logprob degradation with explicit fail-fast errors when the requested run path depends on logprobs.
+- Files changed:
+- `CLAIM_CODE_ALIGNMENT_AUDIT.md`
+- `IMPLEMENTATION_LOG.md`
+- `SHEPHERDING_TODO.md`
+- `llm_client.py`
+- `runners/runner.py`
+- `run_benchmark.py`
+- `run_only_one.py`
+- Summary of changes:
+- reframed Step 2.2 around strict logprob failure semantics instead of a manual provider capability matrix
+- added `LogprobsUnavailableError` and used it in the shared client wrapper whenever a logprob-dependent request cannot be fulfilled
+- removed the old silent retry-without-logprobs behavior from OpenAI-compatible providers
+- made runner retry loops and calibration flow propagate logprob-unavailable errors instead of degrading to empty probability maps
+- made CLI entrypoints exit cleanly with a direct user-facing error message
+- Validation performed:
+- `python3 -m compileall llm_client.py runners run_benchmark.py run_only_one.py`
+- unsupported-model smoke test via OpenRouter with `meta-llama/llama-3.1-8b-instruct`, confirming clean fail-fast exit
+- supported-model smoke test via OpenRouter with `openai/gpt-4.1-mini`, confirming the confidence-enabled path still works
+- Open follow-ups:
+- decide whether to introduce an explicit response-only mode for runs where `WANT_LOGPROBS=0`
+- keep config cleanup as a separate alignment task rather than mixing it into provider error handling

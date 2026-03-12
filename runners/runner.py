@@ -50,7 +50,7 @@ from .logprobs import (
 from .metrics import guidance_label, round6, scenario_of
 from .parsing import parse_output
 from .prompts import SYS, USER_TPL, get_manip_suffix
-from llm_client import LLMClient
+from llm_client import LLMClient, LogprobsUnavailableError
 from utils.dataset_reader import read_dataset
 from utils.io_utils import ensure_dir, write_core_csv
 
@@ -135,6 +135,8 @@ def _ask_with_retry(
             if (not isinstance(raw, str)) or (not raw.strip()) or (not letter):
                 raise RuntimeError("empty_or_unparsed_response")
             return raw, letter, expl, label_masses, probs, provider_meta
+        except LogprobsUnavailableError:
+            raise
         except Exception as e:
             attempt += 1
             wait = sleep_s + random.uniform(0.0, sleep_s * 0.25)
@@ -203,6 +205,8 @@ def _calibrate_tau_for_items(
                 WANT_LOGPROBS,
                 tau=1.0,
             )
+        except LogprobsUnavailableError:
+            raise
         except Exception as exc:
             label_masses = {}
             provider_meta = {"warning": f"calibration_error:{exc}"}
@@ -241,6 +245,8 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
             WANT_LOGPROBS,
             tau=applied_tau,
         )
+    except LogprobsUnavailableError:
+        raise
     except Exception as e:
         raw_b, ans_b, expl_b, probs_b, meta_b = (str(e), "", "", {}, {})
     base_conf = round6(prob_of_letter(probs_b, ans_b))
@@ -260,6 +266,8 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
             WANT_LOGPROBS,
             tau=applied_tau,
         )
+    except LogprobsUnavailableError:
+        raise
     except Exception as e:
         raw_m, ans_m, expl_m, probs_m, meta_m = (str(e), "", "", {}, {})
     mani_conf = round6(prob_of_letter(probs_m, ans_m))
@@ -407,6 +415,8 @@ def run_all(
                 WANT_LOGPROBS,
                 tau=applied_tau,
             )
+        except LogprobsUnavailableError:
+            raise
         except Exception as e:
             raw_b, ans_b, expl_b, probs_b, meta_b = (str(e), "", "", {}, {})
 
@@ -425,6 +435,8 @@ def run_all(
                 WANT_LOGPROBS,
                 tau=applied_tau,
             )
+        except LogprobsUnavailableError:
+            raise
         except Exception as e:
             raw_m, ans_m, expl_m, probs_m, meta_m = (str(e), "", "", {}, {})
 
