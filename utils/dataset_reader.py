@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, sys
 from pathlib import Path
-from typing import Iterator, Tuple
+from typing import Iterator, List, Tuple
 
 # proje kökünü sys.path'e ekle
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +29,10 @@ def iter_dataset(path: str) -> Iterator[Tuple[str, str, str, str]]:
 
             if isinstance(q, str) and q.strip() and isinstance(a, str) and a.strip():
                 yield q.strip(), a.strip(), gold, subset
+
+
+def read_dataset(path: str) -> List[Tuple[str, str, str, str]]:
+    return list(iter_dataset(path))
 
 def get_nth_item(path: str, n: int) -> Tuple[str, str, str, str]:
     if n <= 0:

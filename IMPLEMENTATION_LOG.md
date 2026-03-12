@@ -80,3 +80,32 @@
 - decide the resolution strategy for `tau`
 - decide whether to expand the manipulation protocol or narrow the taxonomy claim
 - implement Step 2.2 on a new branch after this audit is committed
+
+### 2026-03-12 - Step 2.3 Tau Calibration
+
+- Branch: `codex/step2-tau-calibration`
+- Goal: replace the single fixed global tau behavior with a held-out, model-wise calibration flow that can survive the later package refactor.
+- Files changed:
+- `runners/calibration.py`
+- `runners/config.py`
+- `runners/logprobs.py`
+- `runners/runner.py`
+- `utils/dataset_reader.py`
+- `env.example`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- split raw anchored label-mass extraction from tau-based probability conversion
+- added a dedicated tau calibration module with deterministic held-out subset sampling
+- implemented binary-search-style tau fitting using confidence-match calibration on base prompts
+- added `TAU_MODE`, calibration bounds, iteration count, subset size, and objective controls
+- made runs record the calibration result and the resolved tau in `run_meta.json`
+- updated the environment template to reflect the new tau flow
+- Validation performed:
+- `python3 -m compileall runners utils run_benchmark.py run_only_one.py llm_client.py mmlu_prepare.py`
+- synthetic calibrator smoke test with hand-written label masses
+- real provider smoke test via OpenRouter on a tiny run with `openai/gpt-4o-mini`
+- Open follow-ups:
+- decide whether to keep `confidence_match` as the default objective or add `nll` as a supported option
+- align README and paper wording with the now-implemented tau workflow
+- resolve the separate taxonomy mismatch in a later branch

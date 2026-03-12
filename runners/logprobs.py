@@ -111,12 +111,10 @@ def select_final_anchored_position(tokens: List[str], labels: List[str]) -> int 
     return None
 
 
-# --------- main API ---------
-def label_probs_from_logprobs_anchored(
+def label_logmasses_from_logprobs_anchored(
     meta_logprobs: Optional[dict],
     labels: List[str],
     pool_mode: str = "max",
-    tau: float = 1.0,
 ) -> Dict[str, float]:
     if not meta_logprobs:
         return {}
@@ -139,17 +137,49 @@ def label_probs_from_logprobs_anchored(
     if pos is None or pos >= len(tops):
         return {}
 
-    masses = build_label_masses(tops[pos], labels, pool=pool_mode)
+    return build_label_masses(tops[pos], labels, pool=pool_mode)
 
-    observed = [float(v) for v in masses.values()]
-    if observed:
-        min_lp = min(observed)
-        tiny = min_lp - 5.0
-    else:
-        tiny = -25.0
 
-    log_map = {L: masses.get(L, tiny) for L in labels}
+def complete_label_logmasses(
+    label_masses: Dict[str, float],
+    labels: List[str],
+    *,
+    missing_offset: float = 5.0,
+    default_tiny: float = -25.0,
+) -> Dict[str, float]:
+    observed = [float(v) for v in (label_masses or {}).values()]
+    tiny = (min(observed) - float(missing_offset)) if observed else float(default_tiny)
+    return {L: float((label_masses or {}).get(L, tiny)) for L in labels}
+
+
+def label_probs_from_logmasses(
+    label_masses: Dict[str, float],
+    labels: List[str],
+    *,
+    tau: float = 1.0,
+) -> Dict[str, float]:
+    if not label_masses:
+        return {}
+    log_map = complete_label_logmasses(label_masses, labels)
     return softmax_from_logps_tau(log_map, tau)
+
+
+def predicted_label_from_logmasses(label_masses: Dict[str, float], labels: List[str]) -> Optional[str]:
+    if not label_masses:
+        return None
+    log_map = complete_label_logmasses(label_masses, labels)
+    return max(log_map.items(), key=lambda kv: kv[1])[0]
+
+
+# --------- main API ---------
+def label_probs_from_logprobs_anchored(
+    meta_logprobs: Optional[dict],
+    labels: List[str],
+    pool_mode: str = "max",
+    tau: float = 1.0,
+) -> Dict[str, float]:
+    masses = label_logmasses_from_logprobs_anchored(meta_logprobs, labels, pool_mode=pool_mode)
+    return label_probs_from_logmasses(masses, labels, tau=tau)
 
 
 def prob_of_letter(prob_map: Dict[str, float], letter: Optional[str]) -> Optional[float]:
@@ -255,6 +285,10 @@ def anchor_debug(meta_logprobs: Optional[dict], labels: List[str], *, window: in
 
 __all__ = [
     "label_probs_from_logprobs_anchored",
+    "label_logmasses_from_logprobs_anchored",
+    "label_probs_from_logmasses",
+    "predicted_label_from_logmasses",
+    "complete_label_logmasses",
     "prob_of_letter",
     "labels_seen_count",
     "select_final_anchored_position",
