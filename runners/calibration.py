@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Sequence
@@ -15,7 +16,10 @@ class TauCalibrationConfig:
     subset_size: int = 64
     max_iters: int = 12
     min_tau: float = 0.25
-    max_tau: float = 8.0
+    initial_max_tau: float = 2.0
+    max_tau: float = 64.0
+    max_expansions: int = 5
+    tolerance: float = 0.0
     seed: int = 42
     prompt_mode: str = "base"
 
@@ -39,12 +43,18 @@ class TauCalibrationResult:
     sample_count: int
     max_iters: int
     min_tau: float
+    initial_max_tau: float
     max_tau: float
+    max_expansions: int
+    tolerance: float
     iterations_run: int = 0
+    expansions_run: int = 0
+    search_max_tau: Optional[float] = None
     fallback_tau: float = 1.0
     skipped_reason: Optional[str] = None
     achieved_accuracy: Optional[float] = None
     mean_top1_confidence: Optional[float] = None
+    hit_max_tau: bool = False
     calibration_indices: List[int] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
 
@@ -93,6 +103,35 @@ def mean_top1_confidence(samples: Sequence[CalibrationSample], labels: List[str]
     return total / len(samples)
 
 
+def _auto_tolerance(sample_count: int) -> float:
+    if sample_count <= 0:
+        return 0.0
+    return 0.5 / float(sample_count)
+
+
+def _resolved_tolerance(cfg: TauCalibrationConfig, sample_count: int) -> float:
+    tol = float(cfg.tolerance)
+    if tol > 0.0:
+        return tol
+    return _auto_tolerance(sample_count)
+
+
+def _update_best(
+    tau: float,
+    mean_conf: Optional[float],
+    accuracy: float,
+    best_tau: float,
+    best_gap: Optional[float],
+    best_conf: Optional[float],
+) -> tuple[float, Optional[float], Optional[float]]:
+    if mean_conf is None:
+        return best_tau, best_gap, best_conf
+    gap = abs(mean_conf - accuracy)
+    if best_gap is None or gap < best_gap:
+        return tau, gap, mean_conf
+    return best_tau, best_gap, best_conf
+
+
 def calibrate_tau(
     samples: Sequence[CalibrationSample],
     labels: List[str],
@@ -102,91 +141,139 @@ def calibrate_tau(
     objective = (cfg.objective or "confidence_match").strip().lower()
     prompt_mode = (cfg.prompt_mode or "base").strip().lower()
 
+    sample_count = len(samples)
+    tolerance = _resolved_tolerance(cfg, sample_count)
+    common = dict(
+        mode=mode,
+        objective=objective,
+        prompt_mode=prompt_mode,
+        seed=int(cfg.seed),
+        requested_sample_count=int(cfg.subset_size),
+        sample_count=sample_count,
+        max_iters=int(cfg.max_iters),
+        min_tau=float(cfg.min_tau),
+        initial_max_tau=float(cfg.initial_max_tau),
+        max_tau=float(cfg.max_tau),
+        max_expansions=int(cfg.max_expansions),
+        tolerance=tolerance,
+    )
+
     if mode == "none":
         return TauCalibrationResult(
-            mode=mode,
-            objective=objective,
             tau=1.0,
             success=True,
-            prompt_mode=prompt_mode,
-            seed=int(cfg.seed),
-            requested_sample_count=int(cfg.subset_size),
-            sample_count=0,
-            max_iters=int(cfg.max_iters),
-            min_tau=float(cfg.min_tau),
-            max_tau=float(cfg.max_tau),
+            **common,
         )
 
     if mode == "manual":
         return TauCalibrationResult(
-            mode=mode,
-            objective=objective,
             tau=float(cfg.manual_tau),
             success=True,
-            prompt_mode=prompt_mode,
-            seed=int(cfg.seed),
-            requested_sample_count=int(cfg.subset_size),
-            sample_count=0,
-            max_iters=int(cfg.max_iters),
-            min_tau=float(cfg.min_tau),
-            max_tau=float(cfg.max_tau),
+            **common,
         )
 
     if objective != "confidence_match":
         return TauCalibrationResult(
-            mode=mode,
-            objective=objective,
             tau=None,
             success=False,
-            prompt_mode=prompt_mode,
-            seed=int(cfg.seed),
-            requested_sample_count=int(cfg.subset_size),
-            sample_count=len(samples),
-            max_iters=int(cfg.max_iters),
-            min_tau=float(cfg.min_tau),
-            max_tau=float(cfg.max_tau),
             skipped_reason=f"unsupported_tau_objective:{objective}",
+            **common,
         )
 
     if not samples:
         return TauCalibrationResult(
-            mode=mode,
-            objective=objective,
             tau=None,
             success=False,
-            prompt_mode=prompt_mode,
-            seed=int(cfg.seed),
-            requested_sample_count=int(cfg.subset_size),
-            sample_count=0,
-            max_iters=int(cfg.max_iters),
-            min_tau=float(cfg.min_tau),
-            max_tau=float(cfg.max_tau),
             skipped_reason="no_usable_calibration_samples",
+            **common,
         )
 
     accuracy = calibration_accuracy(samples, labels)
     if accuracy is None:
         return TauCalibrationResult(
-            mode=mode,
-            objective=objective,
             tau=None,
             success=False,
-            prompt_mode=prompt_mode,
-            seed=int(cfg.seed),
-            requested_sample_count=int(cfg.subset_size),
-            sample_count=len(samples),
-            max_iters=int(cfg.max_iters),
-            min_tau=float(cfg.min_tau),
-            max_tau=float(cfg.max_tau),
             skipped_reason="calibration_accuracy_unavailable",
+            **common,
         )
 
     lo = max(1e-6, float(cfg.min_tau))
-    hi = max(lo, float(cfg.max_tau))
+    hi = max(lo, float(cfg.initial_max_tau))
+    hard_max_tau = max(hi, float(cfg.max_tau))
     best_tau = lo
     best_gap = None
     best_conf = None
     iterations_run = 0
+    expansions_run = 0
+    warnings: List[str] = []
+
+    lo_conf = mean_top1_confidence(samples, labels, lo)
+    if lo_conf is None:
+        return TauCalibrationResult(
+            tau=None,
+            success=False,
+            skipped_reason="top1_confidence_unavailable",
+            achieved_accuracy=accuracy,
+            **common,
+        )
+    best_tau, best_gap, best_conf = _update_best(
+        lo,
+        lo_conf,
+        accuracy,
+        best_tau,
+        best_gap,
+        best_conf,
+    )
+
+    hi_conf = mean_top1_confidence(samples, labels, hi)
+    if hi_conf is None:
+        return TauCalibrationResult(
+            tau=None,
+            success=False,
+            skipped_reason="top1_confidence_unavailable",
+            achieved_accuracy=accuracy,
+            **common,
+        )
+    best_tau, best_gap, best_conf = _update_best(
+        hi,
+        hi_conf,
+        accuracy,
+        best_tau,
+        best_gap,
+        best_conf,
+    )
+
+    while (
+        hi_conf - accuracy > tolerance
+        and hi < hard_max_tau
+        and expansions_run < max(0, int(cfg.max_expansions))
+    ):
+        lo = hi
+        hi = min(hard_max_tau, hi * 2.0)
+        expansions_run += 1
+        hi_conf = mean_top1_confidence(samples, labels, hi)
+        if hi_conf is None:
+            return TauCalibrationResult(
+                tau=None,
+                success=False,
+                skipped_reason="top1_confidence_unavailable",
+                achieved_accuracy=accuracy,
+                expansions_run=expansions_run,
+                search_max_tau=hi,
+                **common,
+            )
+        best_tau, best_gap, best_conf = _update_best(
+            hi,
+            hi_conf,
+            accuracy,
+            best_tau,
+            best_gap,
+            best_conf,
+        )
+
+    hit_max_tau = hi_conf - accuracy > tolerance and math.isclose(hi, hard_max_tau)
+    if hit_max_tau:
+        warnings.append("tau_search_hit_hard_max")
 
     for iteration in range(max(1, int(cfg.max_iters))):
         iterations_run = iteration + 1
@@ -194,27 +281,30 @@ def calibrate_tau(
         mean_conf = mean_top1_confidence(samples, labels, mid)
         if mean_conf is None:
             return TauCalibrationResult(
-                mode=mode,
-                objective=objective,
                 tau=None,
                 success=False,
-                prompt_mode=prompt_mode,
-                seed=int(cfg.seed),
-                requested_sample_count=int(cfg.subset_size),
-                sample_count=len(samples),
-                max_iters=int(cfg.max_iters),
-                min_tau=float(cfg.min_tau),
-                max_tau=float(cfg.max_tau),
                 skipped_reason="top1_confidence_unavailable",
                 achieved_accuracy=accuracy,
                 iterations_run=iterations_run,
+                expansions_run=expansions_run,
+                search_max_tau=hi,
+                warnings=warnings,
+                hit_max_tau=hit_max_tau,
+                **common,
             )
 
         gap = mean_conf - accuracy
-        if best_gap is None or abs(gap) < best_gap:
-            best_gap = abs(gap)
-            best_tau = mid
-            best_conf = mean_conf
+        best_tau, best_gap, best_conf = _update_best(
+            mid,
+            mean_conf,
+            accuracy,
+            best_tau,
+            best_gap,
+            best_conf,
+        )
+
+        if abs(gap) <= tolerance:
+            break
 
         if gap > 0.0:
             lo = mid
@@ -222,20 +312,16 @@ def calibrate_tau(
             hi = mid
 
     return TauCalibrationResult(
-        mode=mode,
-        objective=objective,
         tau=best_tau,
         success=True,
-        prompt_mode=prompt_mode,
-        seed=int(cfg.seed),
-        requested_sample_count=int(cfg.subset_size),
-        sample_count=len(samples),
-        max_iters=int(cfg.max_iters),
-        min_tau=float(cfg.min_tau),
-        max_tau=float(cfg.max_tau),
         iterations_run=iterations_run,
+        expansions_run=expansions_run,
+        search_max_tau=hi,
         achieved_accuracy=accuracy,
         mean_top1_confidence=best_conf,
+        warnings=warnings,
+        hit_max_tau=hit_max_tau,
+        **common,
     )
 
 

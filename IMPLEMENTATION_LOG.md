@@ -109,3 +109,24 @@
 - decide whether to keep `confidence_match` as the default objective or add `nll` as a supported option
 - align README and paper wording with the now-implemented tau workflow
 - resolve the separate taxonomy mismatch in a later branch
+
+## Step 2.2b: Adaptive Tau Search Refinement
+
+- Date: 2026-03-12
+- Branch: `codex/step2-tau-calibration`
+- Goal:
+- remove the fixed `max_tau=8` search ceiling as the practical calibration limit
+- make `confidence_match` stopping depend on held-out sample size instead of a hard-coded search width
+- Files updated:
+- `runners/calibration.py`
+- `runners/config.py`
+- `runners/runner.py`
+- `env.example`
+- Summary of changes:
+- changed tau search from a fixed `[min_tau, max_tau]` binary search to an adaptive search that expands the upper bound until the target confidence range is bracketed or a hard safety ceiling is reached
+- added sample-size-aware automatic tolerance with `0.5 / N` resolution when no explicit tolerance is configured
+- kept `TAU_CALIBRATION_MAX_ITERS` as a bounded safety control while allowing early stop once the calibration target is met
+- recorded richer calibration metadata, including the initial upper bound, expansion count, final search bound, and whether the hard ceiling was hit
+- Validation performed:
+- `python3 -m compileall runners utils run_benchmark.py run_only_one.py llm_client.py mmlu_prepare.py`
+- synthetic tau calibration smoke test covering adaptive upper-bound expansion and early stopping
