@@ -59,4 +59,24 @@
 - confirmed the initial commit exists locally
 - confirmed GitHub SSH authentication succeeded
 - Open follow-ups:
-- rerun `git push -u origin main`
+- none
+
+### 2026-03-12 - Step 2.1 Claim-Code Audit
+
+- Branch: `codex/step2-claim-code-audit`
+- Goal: freeze the current mismatch list between the public paper-facing claims and the actual benchmark implementation before editing runtime behavior.
+- Files changed:
+- `CLAIM_CODE_ALIGNMENT_AUDIT.md`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- created a dedicated audit document listing the highest-priority claim-code gaps
+- separated Step 2 into smaller substeps so each can be handled on its own branch if needed
+- identified the highest-priority alignment issues as tau calibration, missing logprob capability visibility, taxonomy reachability, config inconsistency, and missing persisted debug artifacts
+- Validation performed:
+- reviewed current code paths for config, runner, outputs, and provider behavior
+- compared the code against the rebuttal and shepherd-plan commitments
+- Open follow-ups:
+- decide the resolution strategy for `tau`
+- decide whether to expand the manipulation protocol or narrow the taxonomy claim
+- implement Step 2.2 on a new branch after this audit is committed

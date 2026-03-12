@@ -71,7 +71,10 @@
 
 - Step 1: repository bootstrap for the shepherding workspace
 - Step 2: claim-code alignment audit and fixes
+- Step 2.1: write the claim-code alignment audit and freeze the mismatch list
+- Step 2.2: fix config and provider-capability visibility gaps
+- Step 2.3: resolve taxonomy and tau methodology mismatches
+- Step 2.4: align README and persisted artifacts with the corrected implementation
 - Step 3: package skeleton setup
 - Step 4: CLI migration
 - Step 5: task abstraction design
-
