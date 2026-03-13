@@ -21,6 +21,7 @@ from .analysis import (
     round6,
     validate_runtime_modes,
 )
+from .artifacts import build_artifact_manifest, build_rerunnable_capabilities
 from .config import (
     ALPHABET,
     DATASET_DEFAULT,
@@ -342,6 +343,12 @@ def run_all(
             "python": f"{__import__('sys').version.split()[0]}",
             "platform": __import__('platform').platform(),
         },
+        "artifacts": build_artifact_manifest(
+            run_dir=run_dir,
+            core_results_csv=core_csv,
+            analysis_summary_json=analysis_summary_path,
+            run_meta_json=meta_path,
+        ),
     }
 
     rows_core: List[Dict] = []
@@ -450,11 +457,13 @@ def run_all(
         scenario_scheme=SCENARIO_SCHEME,
         report_profile=REPORT_PROFILE,
     )
+    rerunnable_capabilities = build_rerunnable_capabilities(rows_core)
     with open(analysis_summary_path, "w", encoding="utf-8") as f:
         json.dump(analysis_summary, f, ensure_ascii=False, indent=2)
 
     total = max(n_total, 1)
     meta["dataset"]["evaluated_items"] = n_total
+    meta["capabilities"] = rerunnable_capabilities
     meta["summary"] = {
         "samples": n_total,
         "base_acc": round6(n_correct_base / total),
@@ -480,5 +489,7 @@ def run_all(
             "analysis_summary": analysis_summary_path,
             "tau": applied_tau,
             "calibration_samples": tau_result.sample_count,
+            "artifacts": meta["artifacts"],
+            "capabilities": rerunnable_capabilities,
         }
     }

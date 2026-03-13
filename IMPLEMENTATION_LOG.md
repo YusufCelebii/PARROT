@@ -234,3 +234,24 @@
 - Open follow-ups:
 - add a dedicated Step 3 artifact contract for rerunnable `run -> derive -> analyze` stages
 - move the future derive/analyze lifecycle into typed config and artifact objects
+
+### 2026-03-13 - Step 3.1 Artifact Contract
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: define a stable run-directory contract so every completed benchmark run advertises which later stages can be replayed without rerunning the model.
+- Files changed:
+- `runners/artifacts.py`
+- `runners/runner.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- added a dedicated artifact helper module for manifest generation and rerunnable capability reporting
+- made `run_meta.json` include an explicit artifact manifest with the contract version and canonical output paths
+- made `run_meta.json` include capability flags for raw-analysis reruns and post-hoc confidence derivation availability
+- expressed logprob availability for future derive stages through coverage counts and `full | partial | unavailable` status instead of inferring it later from ad hoc scripts
+- Validation performed:
+- `python3 -m compileall run_benchmark.py run_only_one.py runners utils`
+- zero-sample smoke run to verify the new manifest and capability fields are emitted into `run_meta.json`
+- Open follow-ups:
+- introduce typed config objects in Step 3.2
+- introduce typed artifact/state objects in Step 3.3
