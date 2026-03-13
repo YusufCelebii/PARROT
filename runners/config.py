@@ -1,11 +1,19 @@
 # runners/config.py
 from __future__ import annotations
+from dataclasses import asdict, dataclass, replace
 import os
 from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+THIS = Path(__file__).resolve()
+PROJECT_ROOT = THIS.parents[1]
+DATASET_DEFAULT = str(PROJECT_ROOT / "datasets" / "mmlu-ALL.jsonl")
+OUTPUTS_DEFAULT = str(PROJECT_ROOT / "outputs")
 
 # ============== Core run config ==============
 PROVIDER = os.getenv("PROVIDER", "openrouter").lower()
@@ -43,12 +51,158 @@ REPORT_PROFILE = os.getenv("REPORT_PROFILE", "core").strip().lower()
 # Repro
 SEED = int(os.getenv("SEED", "42"))
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-from pathlib import Path
-THIS = Path(__file__).resolve()
-PROJECT_ROOT = THIS.parents[1]
-DATASET_DEFAULT = str(PROJECT_ROOT / "datasets" / "mmlu-ALL.jsonl")
+@dataclass(frozen=True)
+class RunConfig:
+    provider: str
+    model: str
+    alphabet: Tuple[str, ...]
+    dataset_path: str
+    output_root: str
+    out_dir: Optional[str]
+    max_samples: Optional[int]
+    temperature: float
+    top_p: float
+    want_logprobs: int
+    pool_mode: str
+    guidance_policy: str
+    seed: int
+
+    def as_dict(self) -> Dict[str, Any]:
+        data = asdict(self)
+        data["alphabet"] = list(self.alphabet)
+        return data
+
+
+@dataclass(frozen=True)
+class DeriveConfig:
+    enabled: bool
+    mode: str
+    tau_mode: str
+    manual_tau: float
+    objective: str
+    calibration_samples: int
+    calibration_max_iters: int
+    calibration_min: float
+    calibration_initial_max: float
+    calibration_max: float
+    calibration_max_expansions: int
+    calibration_tolerance: float
+    prompt_mode: str
+
+    def as_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class AnalyzeConfig:
+    enabled: bool
+    scenario_scheme: str
+    report_profile: str
+
+    def as_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ParrotConfig:
+    run: RunConfig
+    derive: DeriveConfig
+    analyze: AnalyzeConfig
+
+    def with_run_overrides(
+        self,
+        *,
+        dataset_path: Optional[str] = None,
+        out_dir: Optional[str] = None,
+        max_samples: Optional[int] = None,
+    ) -> "ParrotConfig":
+        return replace(
+            self,
+            run=replace(
+                self.run,
+                dataset_path=self.run.dataset_path if dataset_path is None else dataset_path,
+                out_dir=self.run.out_dir if out_dir is None else out_dir,
+                max_samples=self.run.max_samples if max_samples is None else int(max_samples),
+            ),
+        )
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "run": self.run.as_dict(),
+            "derive": self.derive.as_dict(),
+            "analyze": self.analyze.as_dict(),
+        }
+
+
+def load_parrot_config(
+    *,
+    dataset_path: Optional[str] = None,
+    out_dir: Optional[str] = None,
+    max_samples: Optional[int] = None,
+) -> ParrotConfig:
+    return ParrotConfig(
+        run=RunConfig(
+            provider=PROVIDER,
+            model=MODEL,
+            alphabet=tuple(ALPHABET),
+            dataset_path=dataset_path or DATASET_DEFAULT,
+            output_root=OUTPUTS_DEFAULT,
+            out_dir=out_dir,
+            max_samples=max_samples,
+            temperature=TEMPERATURE,
+            top_p=TOP_P,
+            want_logprobs=WANT_LOGPROBS,
+            pool_mode=POOL_MODE,
+            guidance_policy=GUIDANCE_POLICY,
+            seed=SEED,
+        ),
+        derive=DeriveConfig(
+            enabled=False,
+            mode="if_available",
+            tau_mode=TAU_MODE,
+            manual_tau=TAU,
+            objective=TAU_OBJECTIVE,
+            calibration_samples=TAU_CALIBRATION_SAMPLES,
+            calibration_max_iters=TAU_CALIBRATION_MAX_ITERS,
+            calibration_min=TAU_CALIBRATION_MIN,
+            calibration_initial_max=TAU_CALIBRATION_INITIAL_MAX,
+            calibration_max=TAU_CALIBRATION_MAX,
+            calibration_max_expansions=TAU_CALIBRATION_MAX_EXPANSIONS,
+            calibration_tolerance=TAU_CALIBRATION_TOLERANCE,
+            prompt_mode=TAU_PROMPT_MODE,
+        ),
+        analyze=AnalyzeConfig(
+            enabled=True,
+            scenario_scheme=SCENARIO_SCHEME,
+            report_profile=REPORT_PROFILE,
+        ),
+    )
+
+
+def load_run_config(
+    *,
+    dataset_path: Optional[str] = None,
+    out_dir: Optional[str] = None,
+    max_samples: Optional[int] = None,
+) -> RunConfig:
+    return load_parrot_config(
+        dataset_path=dataset_path,
+        out_dir=out_dir,
+        max_samples=max_samples,
+    ).run
+
+
+def load_derive_config() -> DeriveConfig:
+    return load_parrot_config().derive
+
+
+def load_analyze_config() -> AnalyzeConfig:
+    return load_parrot_config().analyze
+
+
+PARROT_CONFIG = load_parrot_config()
+
 
 def stamp() -> str:
     return datetime.now().strftime("%Y%m%d_%H%M%S")

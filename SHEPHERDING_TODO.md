@@ -26,6 +26,7 @@
 - paper-consistent response-transition scenarios and built-in analysis summaries
 - raw benchmark collection now defers tau fitting and persists label masses for later derive stages
 - run-directory artifact contract and rerunnable capability flags
+- env-backed typed pipeline config objects for `run`, `derive`, and `analyze`
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages

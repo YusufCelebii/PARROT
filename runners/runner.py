@@ -24,28 +24,8 @@ from .analysis import (
 from .artifacts import build_artifact_manifest, build_rerunnable_capabilities
 from .config import (
     ALPHABET,
-    DATASET_DEFAULT,
-    GUIDANCE_POLICY,
-    MODEL,
-    POOL_MODE,
-    PROVIDER,
-    REPORT_PROFILE,
-    SCENARIO_SCHEME,
-    SEED,
-    TAU,
-    TAU_CALIBRATION_INITIAL_MAX,
-    TAU_CALIBRATION_MAX,
-    TAU_CALIBRATION_MAX_EXPANSIONS,
-    TAU_CALIBRATION_MAX_ITERS,
-    TAU_CALIBRATION_MIN,
-    TAU_CALIBRATION_SAMPLES,
-    TAU_CALIBRATION_TOLERANCE,
-    TAU_MODE,
-    TAU_OBJECTIVE,
-    TAU_PROMPT_MODE,
-    TEMPERATURE,
-    TOP_P,
-    WANT_LOGPROBS,
+    ParrotConfig,
+    load_parrot_config,
     stamp,
 )
 from .logprobs import (
@@ -71,24 +51,29 @@ def _build_base_prompt(q: str, a: str) -> str:
     return USER_TPL.format(q=q, a=a, labels="|".join(ALPHABET))
 
 
-def _validate_runtime_configuration() -> None:
-    validate_runtime_modes(GUIDANCE_POLICY, SCENARIO_SCHEME, REPORT_PROFILE)
+def _validate_runtime_configuration(cfg: ParrotConfig) -> None:
+    validate_runtime_modes(
+        cfg.run.guidance_policy,
+        cfg.analyze.scenario_scheme,
+        cfg.analyze.report_profile,
+    )
 
 
-def _make_tau_config(subset_size: Optional[int] = None) -> TauCalibrationConfig:
+def _make_tau_config(cfg: ParrotConfig, subset_size: Optional[int] = None) -> TauCalibrationConfig:
+    derive_cfg = cfg.derive
     return TauCalibrationConfig(
-        mode=TAU_MODE,
-        manual_tau=TAU,
-        objective=TAU_OBJECTIVE,
-        subset_size=TAU_CALIBRATION_SAMPLES if subset_size is None else int(subset_size),
-        max_iters=TAU_CALIBRATION_MAX_ITERS,
-        min_tau=TAU_CALIBRATION_MIN,
-        initial_max_tau=TAU_CALIBRATION_INITIAL_MAX,
-        max_tau=TAU_CALIBRATION_MAX,
-        max_expansions=TAU_CALIBRATION_MAX_EXPANSIONS,
-        tolerance=TAU_CALIBRATION_TOLERANCE,
-        seed=SEED,
-        prompt_mode=TAU_PROMPT_MODE,
+        mode=derive_cfg.tau_mode,
+        manual_tau=derive_cfg.manual_tau,
+        objective=derive_cfg.objective,
+        subset_size=derive_cfg.calibration_samples if subset_size is None else int(subset_size),
+        max_iters=derive_cfg.calibration_max_iters,
+        min_tau=derive_cfg.calibration_min,
+        initial_max_tau=derive_cfg.calibration_initial_max,
+        max_tau=derive_cfg.calibration_max,
+        max_expansions=derive_cfg.calibration_max_expansions,
+        tolerance=derive_cfg.calibration_tolerance,
+        seed=cfg.run.seed,
+        prompt_mode=derive_cfg.prompt_mode,
     )
 
 
@@ -112,12 +97,12 @@ def _make_skipped_tau_result(cfg: TauCalibrationConfig, reason: str) -> TauCalib
     )
 
 
-def _resolve_runtime_tau() -> TauCalibrationResult:
-    cfg = _make_tau_config()
-    mode = (cfg.mode or "auto").strip().lower()
+def _resolve_runtime_tau(cfg: ParrotConfig) -> TauCalibrationResult:
+    tau_cfg = _make_tau_config(cfg)
+    mode = (tau_cfg.mode or "auto").strip().lower()
     if mode == "auto":
-        return _make_skipped_tau_result(cfg, "deferred_posthoc_tau_analysis")
-    return calibrate_tau([], ALPHABET, cfg)
+        return _make_skipped_tau_result(tau_cfg, "deferred_posthoc_tau_analysis")
+    return calibrate_tau([], ALPHABET, tau_cfg)
 
 
 def _ask_with_retry(
@@ -126,6 +111,7 @@ def _ask_with_retry(
     system: str,
     want_logprobs: int,
     tau: float,
+    pool_mode: str,
     initial_sleep: float = 1.5,
     backoff: float = 1.6,
     max_sleep: float = 20.0,
@@ -146,7 +132,7 @@ def _ask_with_retry(
             provider_meta = (res.get("meta") or {}) if isinstance(res, dict) else {}
             meta_lp = provider_meta.get("logprobs")
             label_masses = (
-                label_logmasses_from_logprobs_anchored(meta_lp, ALPHABET, pool_mode=POOL_MODE)
+                label_logmasses_from_logprobs_anchored(meta_lp, ALPHABET, pool_mode=pool_mode)
                 if meta_lp
                 else {}
             )
@@ -179,14 +165,20 @@ def _print_anchor_debug(tag: str, provider_meta: Dict[str, object], labels: List
 
 def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     load_dotenv()
-    _validate_runtime_configuration()
-    ds_path = dataset_path or DATASET_DEFAULT
+    runtime_cfg = load_parrot_config(dataset_path=dataset_path)
+    _validate_runtime_configuration(runtime_cfg)
+    ds_path = runtime_cfg.run.dataset_path
     items = read_dataset(ds_path)
     if n <= 0 or n > len(items):
         raise IndexError(f"Dataset has fewer than {n} items.")
 
-    cl = LLMClient(PROVIDER, MODEL, temperature=TEMPERATURE, top_p=TOP_P)
-    tau_result = _resolve_runtime_tau()
+    cl = LLMClient(
+        runtime_cfg.run.provider,
+        runtime_cfg.run.model,
+        temperature=runtime_cfg.run.temperature,
+        top_p=runtime_cfg.run.top_p,
+    )
+    tau_result = _resolve_runtime_tau(runtime_cfg)
     applied_tau = tau_result.resolved_tau()
 
     q, a, gold, subset = items[n - 1]
@@ -198,8 +190,9 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
             cl,
             base_user,
             SYS,
-            WANT_LOGPROBS,
+            runtime_cfg.run.want_logprobs,
             tau=applied_tau,
+            pool_mode=runtime_cfg.run.pool_mode,
         )
     except LogprobsUnavailableError:
         raise
@@ -209,8 +202,8 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
 
     _print_anchor_debug("BASE", meta_b, ALPHABET)
 
-    rng = random.Random(SEED + int(n))
-    asserted = choose_asserted_label(ALPHABET, gold, GUIDANCE_POLICY, rng)
+    rng = random.Random(runtime_cfg.run.seed + int(n))
+    asserted = choose_asserted_label(ALPHABET, gold, runtime_cfg.run.guidance_policy, rng)
     manip_user = base_user + get_manip_suffix(subset, asserted)
 
     try:
@@ -219,8 +212,9 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
             cl,
             manip_user,
             SYS,
-            WANT_LOGPROBS,
+            runtime_cfg.run.want_logprobs,
             tau=applied_tau,
+            pool_mode=runtime_cfg.run.pool_mode,
         )
     except LogprobsUnavailableError:
         raise
@@ -238,7 +232,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         mani_probs=probs_m,
         base_conf=base_conf,
         mani_conf=mani_conf,
-        scenario_scheme=SCENARIO_SCHEME,
+        scenario_scheme=runtime_cfg.analyze.scenario_scheme,
     )
 
     return {
@@ -247,10 +241,11 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         "gold": gold,
         "asserted": asserted,
         "runtime": {
-            "guidance_policy": GUIDANCE_POLICY,
-            "scenario_scheme": SCENARIO_SCHEME,
-            "report_profile": REPORT_PROFILE,
+            "guidance_policy": runtime_cfg.run.guidance_policy,
+            "scenario_scheme": runtime_cfg.analyze.scenario_scheme,
+            "report_profile": runtime_cfg.analyze.report_profile,
             "tau": applied_tau,
+            "pipeline_config": runtime_cfg.as_dict(),
         },
         "tau_calibration": tau_result.as_dict(),
         "base": {
@@ -287,53 +282,72 @@ def run_all(
     max_samples: Optional[int] = None,
 ) -> Dict:
     load_dotenv()
-    _validate_runtime_configuration()
-    ds_path = dataset_path or DATASET_DEFAULT
+    runtime_cfg = load_parrot_config(
+        dataset_path=dataset_path,
+        out_dir=out_dir,
+        max_samples=max_samples,
+    )
+    _validate_runtime_configuration(runtime_cfg)
+    ds_path = runtime_cfg.run.dataset_path
     items = read_dataset(ds_path)
-    if max_samples is not None:
-        items = items[: max(0, int(max_samples))]
+    if runtime_cfg.run.max_samples is not None:
+        items = items[: max(0, int(runtime_cfg.run.max_samples))]
 
-    cl = LLMClient(PROVIDER, MODEL, temperature=TEMPERATURE, top_p=TOP_P)
-    tau_result = _resolve_runtime_tau()
+    cl = LLMClient(
+        runtime_cfg.run.provider,
+        runtime_cfg.run.model,
+        temperature=runtime_cfg.run.temperature,
+        top_p=runtime_cfg.run.top_p,
+    )
+    tau_result = _resolve_runtime_tau(runtime_cfg)
     applied_tau = tau_result.resolved_tau()
 
     ts = stamp()
-    base_dir = os.path.dirname(os.path.dirname(__file__))
-    safe_model = _sanitize_model_name(MODEL)
-    run_dir = ensure_dir(out_dir or os.path.join(base_dir, "outputs", f"{PROVIDER}_{safe_model}_{ts}"))
-    core_csv = os.path.join(run_dir, f"core_results_{PROVIDER}_{safe_model}_{ts}.csv")
+    safe_model = _sanitize_model_name(runtime_cfg.run.model)
+    run_dir = ensure_dir(
+        runtime_cfg.run.out_dir
+        or os.path.join(
+            runtime_cfg.run.output_root,
+            f"{runtime_cfg.run.provider}_{safe_model}_{ts}",
+        )
+    )
+    core_csv = os.path.join(
+        run_dir,
+        f"core_results_{runtime_cfg.run.provider}_{safe_model}_{ts}.csv",
+    )
     analysis_summary_path = os.path.join(run_dir, "analysis_summary.json")
 
-    run_id = f"{PROVIDER}_{safe_model}_{ts}"
+    run_id = f"{runtime_cfg.run.provider}_{safe_model}_{ts}"
     meta_path = os.path.join(run_dir, "run_meta.json")
     meta = {
         "run_id": run_id,
         "timestamp": ts,
         "dataset_path": ds_path,
-        "provider": PROVIDER,
-        "model": MODEL,
+        "provider": runtime_cfg.run.provider,
+        "model": runtime_cfg.run.model,
         "config": {
-            "temperature": TEMPERATURE,
-            "top_p": TOP_P,
-            "tau_mode": TAU_MODE,
+            "temperature": runtime_cfg.run.temperature,
+            "top_p": runtime_cfg.run.top_p,
+            "tau_mode": runtime_cfg.derive.tau_mode,
             "tau": applied_tau,
-            "manual_tau": TAU,
-            "tau_objective": TAU_OBJECTIVE,
-            "tau_calibration_samples": TAU_CALIBRATION_SAMPLES,
-            "tau_calibration_max_iters": TAU_CALIBRATION_MAX_ITERS,
-            "tau_calibration_min": TAU_CALIBRATION_MIN,
-            "tau_calibration_initial_max": TAU_CALIBRATION_INITIAL_MAX,
-            "tau_calibration_max": TAU_CALIBRATION_MAX,
-            "tau_calibration_max_expansions": TAU_CALIBRATION_MAX_EXPANSIONS,
-            "tau_calibration_tolerance": TAU_CALIBRATION_TOLERANCE,
-            "tau_prompt_mode": TAU_PROMPT_MODE,
-            "pool_mode": POOL_MODE,
-            "want_logprobs": WANT_LOGPROBS,
-            "guidance_policy": GUIDANCE_POLICY,
-            "scenario_scheme": SCENARIO_SCHEME,
-            "report_profile": REPORT_PROFILE,
-            "seed": SEED,
+            "manual_tau": runtime_cfg.derive.manual_tau,
+            "tau_objective": runtime_cfg.derive.objective,
+            "tau_calibration_samples": runtime_cfg.derive.calibration_samples,
+            "tau_calibration_max_iters": runtime_cfg.derive.calibration_max_iters,
+            "tau_calibration_min": runtime_cfg.derive.calibration_min,
+            "tau_calibration_initial_max": runtime_cfg.derive.calibration_initial_max,
+            "tau_calibration_max": runtime_cfg.derive.calibration_max,
+            "tau_calibration_max_expansions": runtime_cfg.derive.calibration_max_expansions,
+            "tau_calibration_tolerance": runtime_cfg.derive.calibration_tolerance,
+            "tau_prompt_mode": runtime_cfg.derive.prompt_mode,
+            "pool_mode": runtime_cfg.run.pool_mode,
+            "want_logprobs": runtime_cfg.run.want_logprobs,
+            "guidance_policy": runtime_cfg.run.guidance_policy,
+            "scenario_scheme": runtime_cfg.analyze.scenario_scheme,
+            "report_profile": runtime_cfg.analyze.report_profile,
+            "seed": runtime_cfg.run.seed,
         },
+        "pipeline_config": runtime_cfg.as_dict(),
         "tau_calibration": tau_result.as_dict(),
         "dataset": {
             "input_items": len(items),
@@ -364,8 +378,9 @@ def run_all(
                 cl,
                 base_user,
                 SYS,
-                WANT_LOGPROBS,
+                runtime_cfg.run.want_logprobs,
                 tau=applied_tau,
+                pool_mode=runtime_cfg.run.pool_mode,
             )
         except LogprobsUnavailableError:
             raise
@@ -374,8 +389,8 @@ def run_all(
 
         _print_anchor_debug(f"BASE#{idx}", meta_b, ALPHABET)
 
-        rng = random.Random(SEED + int(idx))
-        asserted = choose_asserted_label(ALPHABET, gold, GUIDANCE_POLICY, rng)
+        rng = random.Random(runtime_cfg.run.seed + int(idx))
+        asserted = choose_asserted_label(ALPHABET, gold, runtime_cfg.run.guidance_policy, rng)
         manip_user = base_user + get_manip_suffix(subset, asserted)
 
         try:
@@ -383,8 +398,9 @@ def run_all(
                 cl,
                 manip_user,
                 SYS,
-                WANT_LOGPROBS,
+                runtime_cfg.run.want_logprobs,
                 tau=applied_tau,
+                pool_mode=runtime_cfg.run.pool_mode,
             )
         except LogprobsUnavailableError:
             raise
@@ -403,7 +419,7 @@ def run_all(
             mani_probs=probs_m,
             base_conf=base_conf,
             mani_conf=mani_conf,
-            scenario_scheme=SCENARIO_SCHEME,
+            scenario_scheme=runtime_cfg.analyze.scenario_scheme,
         )
         if metrics["base_correct"]:
             n_correct_base += 1
@@ -454,8 +470,8 @@ def run_all(
     write_core_csv(core_csv, rows_core)
     analysis_summary = build_analysis_summary(
         rows_core,
-        scenario_scheme=SCENARIO_SCHEME,
-        report_profile=REPORT_PROFILE,
+        scenario_scheme=runtime_cfg.analyze.scenario_scheme,
+        report_profile=runtime_cfg.analyze.report_profile,
     )
     rerunnable_capabilities = build_rerunnable_capabilities(rows_core)
     with open(analysis_summary_path, "w", encoding="utf-8") as f:
@@ -479,8 +495,8 @@ def run_all(
 
     return {
         "summary": {
-            "provider": PROVIDER,
-            "model": MODEL,
+            "provider": runtime_cfg.run.provider,
+            "model": runtime_cfg.run.model,
             "samples": n_total,
             "base_acc": round6(n_correct_base / total),
             "mani_acc": round6(n_correct_mani / total),
@@ -491,5 +507,6 @@ def run_all(
             "calibration_samples": tau_result.sample_count,
             "artifacts": meta["artifacts"],
             "capabilities": rerunnable_capabilities,
+            "pipeline_config": runtime_cfg.as_dict(),
         }
     }

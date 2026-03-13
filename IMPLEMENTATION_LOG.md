@@ -255,3 +255,25 @@
 - Open follow-ups:
 - introduce typed config objects in Step 3.2
 - introduce typed artifact/state objects in Step 3.3
+
+### 2026-03-13 - Step 3.2 Typed Pipeline Config
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: introduce a typed config layer for future `run -> derive -> analyze` package APIs without breaking the current env-backed runner behavior.
+- Files changed:
+- `runners/config.py`
+- `runners/runner.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- added `RunConfig`, `DeriveConfig`, `AnalyzeConfig`, and `ParrotConfig` dataclasses on top of the existing `.env`-backed settings
+- added loader helpers so callers can request the full pipeline config or stage-specific config objects with runtime overrides for dataset path, output directory, and sample count
+- kept the old module-level constants in place for compatibility while making `run_one()` and `run_all()` consume the typed config object internally
+- started persisting the nested typed config under `pipeline_config` in runtime outputs so later package APIs can reconstruct how a run was configured
+- Validation performed:
+- `python3 -m compileall runners run_benchmark.py run_only_one.py utils`
+- direct loader smoke test for `load_run_config()`, `load_derive_config()`, and `load_analyze_config()`
+- zero-sample benchmark smoke confirming `run_meta.json` now includes `pipeline_config` alongside the artifact contract
+- Open follow-ups:
+- introduce typed artifact/state objects in Step 3.3
+- move more of the future package lifecycle onto the typed config layer as `derive` and `analyze` become first-class stages
