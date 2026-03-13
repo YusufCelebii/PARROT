@@ -189,3 +189,48 @@
 - Open follow-ups:
 - align README and paper-facing artifact descriptions with the new built-in analysis outputs
 - decide whether the older grid taxonomy should remain exposed long-term or be demoted to a compatibility path
+
+### 2026-03-13 - Next-Phase Plan Freeze
+
+- Branch: `codex/step2-taxonomy-analysis`
+- Goal: freeze the next package-facing development order without rewriting the main shepherding roadmap.
+- Files changed:
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- kept the existing high-level shepherding plan intact
+- expanded Step 3 and Step 4 into package-oriented substeps centered on a rerunnable `run -> derive -> analyze` pipeline
+- made the next milestone explicit: first stabilize the artifact contract and typed config/state objects before moving code into a package skeleton
+- Validation performed:
+- reviewed the current raw run artifacts and confirmed they already provide the minimum inputs needed for a later derive/analyze split
+- Open follow-ups:
+- begin Step 3.1 on a fresh branch
+- keep current Step 2 runtime fixes stable while package-facing abstractions are introduced
+
+### 2026-03-13 - Step 2 Raw-Run Finalization
+
+- Branch: `codex/step2-taxonomy-analysis`
+- Goal: finish Step 2 by making the benchmark stage collect reusable raw artifacts without performing inline tau fitting.
+- Files changed:
+- `README.md`
+- `env.example`
+- `run_benchmark.py`
+- `run_only_one.py`
+- `runners/config.py`
+- `runners/runner.py`
+- `utils/io_utils.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- aligned the default runtime configuration and environment template around the current OpenRouter-first benchmark workflow
+- fixed the benchmark CLI so `--max_samples` is respected again instead of being overridden internally
+- removed the old inline calibration path from the active run loop and made runs explicitly defer tau fitting to a later post-hoc stage
+- kept writing raw anchored label masses into the core CSV so later derive/analyze stages can reuse the run directory without rerunning the model
+- updated README to match the current taxonomy names, output artifacts, and post-hoc tau semantics
+- Validation performed:
+- real OpenRouter smoke run through `run_only_one.py` after the inline tau path was removed
+- real OpenRouter smoke benchmark through `run_benchmark.py --max_samples 20`
+- offline replay of raw summary generation and post-hoc tau fitting from an existing GPT-4 run directory
+- Open follow-ups:
+- add a dedicated Step 3 artifact contract for rerunnable `run -> derive -> analyze` stages
+- move the future derive/analyze lifecycle into typed config and artifact objects

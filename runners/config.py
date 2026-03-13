@@ -8,8 +8,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ============== Core run config ==============
-PROVIDER = os.getenv("PROVIDER", "openai").lower()
-MODEL    = os.getenv("MODEL", "gpt-3.5-turbo").lower()
+PROVIDER = os.getenv("PROVIDER", "openrouter").lower()
+MODEL    = os.getenv("MODEL", "openai/gpt-4o-mini").lower()
 ALPHABET = list("ABCD")
 
 # Logprobs / pooling

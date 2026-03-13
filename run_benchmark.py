@@ -9,7 +9,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default=None)
     ap.add_argument("--out_dir", default=None)
-    ap.add_argument("--max_samples", type=int, default=None)   
+    ap.add_argument("--max_samples", type=int, default=None)
     args = ap.parse_args()
 
     try:

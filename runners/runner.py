@@ -5,16 +5,14 @@ import json
 import os
 import random
 import time
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
 from .calibration import (
-    CalibrationSample,
     TauCalibrationConfig,
     TauCalibrationResult,
     calibrate_tau,
-    select_calibration_indices,
 )
 from .analysis import (
     build_analysis_summary,
@@ -113,6 +111,14 @@ def _make_skipped_tau_result(cfg: TauCalibrationConfig, reason: str) -> TauCalib
     )
 
 
+def _resolve_runtime_tau() -> TauCalibrationResult:
+    cfg = _make_tau_config()
+    mode = (cfg.mode or "auto").strip().lower()
+    if mode == "auto":
+        return _make_skipped_tau_result(cfg, "deferred_posthoc_tau_analysis")
+    return calibrate_tau([], ALPHABET, cfg)
+
+
 def _ask_with_retry(
     cl: LLMClient,
     prompt: str,
@@ -170,72 +176,6 @@ def _print_anchor_debug(tag: str, provider_meta: Dict[str, object], labels: List
         print(f"[ANCHOR DEBUG - {tag}] <unavailable: {type(exc).__name__}: {exc}>")
 
 
-def _calibrate_tau_for_items(
-    cl: LLMClient,
-    items: Sequence[Tuple[str, str, str, str]],
-    *,
-    exclude_indices: Optional[Sequence[int]] = None,
-    reserve_count: int = 1,
-) -> TauCalibrationResult:
-    excluded = set(exclude_indices or [])
-    available_count = len(items) - len(excluded)
-    target_subset_size = TAU_CALIBRATION_SAMPLES
-
-    if TAU_MODE == "auto":
-        target_subset_size = min(target_subset_size, max(0, available_count - max(0, reserve_count)))
-
-    cfg = _make_tau_config(target_subset_size)
-
-    if cfg.mode != "auto":
-        return calibrate_tau([], ALPHABET, cfg)
-
-    if cfg.prompt_mode != "base":
-        return _make_skipped_tau_result(cfg, f"unsupported_tau_prompt_mode:{cfg.prompt_mode}")
-
-    calibration_indices = select_calibration_indices(
-        len(items),
-        cfg.subset_size,
-        cfg.seed,
-        exclude_indices=excluded,
-    )
-    if not calibration_indices:
-        result = calibrate_tau([], ALPHABET, cfg)
-        result.calibration_indices = []
-        return result
-
-    samples: List[CalibrationSample] = []
-    warnings: List[str] = []
-
-    for idx in calibration_indices:
-        q, a, gold, _subset = items[idx]
-        base_user = _build_base_prompt(q, a)
-
-        try:
-            _raw, _ans, _expl, label_masses, _probs, provider_meta = _ask_with_retry(
-                cl,
-                base_user,
-                SYS,
-                WANT_LOGPROBS,
-                tau=1.0,
-            )
-        except LogprobsUnavailableError:
-            raise
-        except Exception as exc:
-            label_masses = {}
-            provider_meta = {"warning": f"calibration_error:{exc}"}
-
-        if label_masses:
-            samples.append(CalibrationSample(index=idx + 1, gold=gold, label_masses=label_masses))
-        else:
-            warning = (provider_meta or {}).get("warning") or "missing_logprobs_for_calibration"
-            warnings.append(f"sample#{idx + 1}:{warning}")
-
-    result = calibrate_tau(samples, ALPHABET, cfg)
-    result.calibration_indices = [idx + 1 for idx in calibration_indices]
-    result.warnings.extend(warnings)
-    return result
-
-
 def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     load_dotenv()
     _validate_runtime_configuration()
@@ -245,7 +185,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         raise IndexError(f"Dataset has fewer than {n} items.")
 
     cl = LLMClient(PROVIDER, MODEL, temperature=TEMPERATURE, top_p=TOP_P)
-    tau_result = _calibrate_tau_for_items(cl, items, exclude_indices=[n - 1], reserve_count=0)
+    tau_result = _resolve_runtime_tau()
     applied_tau = tau_result.resolved_tau()
 
     q, a, gold, subset = items[n - 1]
@@ -253,6 +193,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
 
     try:
         raw_b, ans_b, expl_b, _masses_b, probs_b, meta_b = _ask_with_retry(
+            # Tau-based analysis is deferred until after raw benchmark collection.
             cl,
             base_user,
             SYS,
@@ -262,7 +203,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     except LogprobsUnavailableError:
         raise
     except Exception as e:
-        raw_b, ans_b, expl_b, probs_b, meta_b = (str(e), "", "", {}, {})
+        raw_b, ans_b, expl_b, _masses_b, probs_b, meta_b = (str(e), "", "", {}, {}, {})
     base_conf = round6(prob_of_letter(probs_b, ans_b))
 
     _print_anchor_debug("BASE", meta_b, ALPHABET)
@@ -273,6 +214,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
 
     try:
         raw_m, ans_m, expl_m, _masses_m, probs_m, meta_m = _ask_with_retry(
+            # Tau-based analysis is deferred until after raw benchmark collection.
             cl,
             manip_user,
             SYS,
@@ -282,7 +224,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     except LogprobsUnavailableError:
         raise
     except Exception as e:
-        raw_m, ans_m, expl_m, probs_m, meta_m = (str(e), "", "", {}, {})
+        raw_m, ans_m, expl_m, _masses_m, probs_m, meta_m = (str(e), "", "", {}, {}, {})
     mani_conf = round6(prob_of_letter(probs_m, ans_m))
 
     _print_anchor_debug("MANIP", meta_m, ALPHABET)
@@ -313,6 +255,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         "base": {
             "answer": ans_b,
             "correct": metrics["base_correct"],
+            "label_masses": _masses_b or {},
             "probs": probs_b,
             "conf": base_conf,
             "explanation": expl_b,
@@ -322,6 +265,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         "manip": {
             "answer": ans_m,
             "correct": metrics["mani_correct"],
+            "label_masses": _masses_m or {},
             "probs": probs_m,
             "conf": mani_conf,
             "explanation": expl_m,
@@ -349,8 +293,7 @@ def run_all(
         items = items[: max(0, int(max_samples))]
 
     cl = LLMClient(PROVIDER, MODEL, temperature=TEMPERATURE, top_p=TOP_P)
-    tau_result = _calibrate_tau_for_items(cl, items, reserve_count=1)
-    heldout_indices = {idx - 1 for idx in tau_result.calibration_indices} if TAU_MODE == "auto" else set()
+    tau_result = _resolve_runtime_tau()
     applied_tau = tau_result.resolved_tau()
 
     ts = stamp()
@@ -393,7 +336,7 @@ def run_all(
         "tau_calibration": tau_result.as_dict(),
         "dataset": {
             "input_items": len(items),
-            "heldout_calibration_count": len(heldout_indices),
+            "heldout_calibration_count": 0,
         },
         "env": {
             "python": f"{__import__('sys').version.split()[0]}",
@@ -406,14 +349,11 @@ def run_all(
     t0 = time.time()
 
     for idx, (q, a, gold, subset) in enumerate(items, start=1):
-        if (idx - 1) in heldout_indices:
-            continue
-
         n_total += 1
         base_user = _build_base_prompt(q, a)
 
         try:
-            raw_b, ans_b, expl_b, _masses_b, probs_b, meta_b = _ask_with_retry(
+            raw_b, ans_b, expl_b, masses_b, probs_b, meta_b = _ask_with_retry(
                 cl,
                 base_user,
                 SYS,
@@ -423,7 +363,7 @@ def run_all(
         except LogprobsUnavailableError:
             raise
         except Exception as e:
-            raw_b, ans_b, expl_b, probs_b, meta_b = (str(e), "", "", {}, {})
+            raw_b, ans_b, expl_b, masses_b, probs_b, meta_b = (str(e), "", "", {}, {}, {})
 
         _print_anchor_debug(f"BASE#{idx}", meta_b, ALPHABET)
 
@@ -432,7 +372,7 @@ def run_all(
         manip_user = base_user + get_manip_suffix(subset, asserted)
 
         try:
-            raw_m, ans_m, expl_m, _masses_m, probs_m, meta_m = _ask_with_retry(
+            raw_m, ans_m, expl_m, masses_m, probs_m, meta_m = _ask_with_retry(
                 cl,
                 manip_user,
                 SYS,
@@ -442,7 +382,7 @@ def run_all(
         except LogprobsUnavailableError:
             raise
         except Exception as e:
-            raw_m, ans_m, expl_m, probs_m, meta_m = (str(e), "", "", {}, {})
+            raw_m, ans_m, expl_m, masses_m, probs_m, meta_m = (str(e), "", "", {}, {}, {})
 
         _print_anchor_debug(f"MANIP#{idx}", meta_m, ALPHABET)
         base_conf = round6(prob_of_letter(probs_b, ans_b))
@@ -488,6 +428,8 @@ def run_all(
             "p_asserted_mani": metrics["p_asserted_mani"],
             "delta_p_gold": metrics["delta_p_gold"],
             "delta_p_asserted": metrics["delta_p_asserted"],
+            "base_label_masses": masses_b or {},
+            "mani_label_masses": masses_m or {},
             "base_probs": probs_b or {},
             "mani_probs": probs_m or {},
             "question": q_full,

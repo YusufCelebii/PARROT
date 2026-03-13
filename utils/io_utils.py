@@ -18,6 +18,7 @@ CORE_FIELDS = [
     "p_gold_base", "p_asserted_base",
     "p_gold_mani", "p_asserted_mani",
     "delta_p_gold", "delta_p_asserted",
+    "base_label_masses", "mani_label_masses",
     "base_probs", "mani_probs",
     "question", "base_expl", "mani_expl",
 ]
@@ -25,6 +26,10 @@ CORE_FIELDS = [
 def _coerce_json_str(row: Dict[str, Any]) -> Dict[str, Any]:
     """base_probs / mani_probs alanlarını JSON string'e zorla."""
     out = dict(row)
+    if not isinstance(out.get("base_label_masses"), str):
+        out["base_label_masses"] = json.dumps(out.get("base_label_masses") or {}, ensure_ascii=False)
+    if not isinstance(out.get("mani_label_masses"), str):
+        out["mani_label_masses"] = json.dumps(out.get("mani_label_masses") or {}, ensure_ascii=False)
     if not isinstance(out.get("base_probs"), str):
         out["base_probs"] = json.dumps(out.get("base_probs") or {}, ensure_ascii=False)
     if not isinstance(out.get("mani_probs"), str):

@@ -17,8 +17,11 @@ with open(DATASET_PATH, "r", encoding="utf-8") as f:
 
 INDEX: int = random.randint(1, total_lines)
 
-def inspect_one(index: int = INDEX,
-                dataset_path: Optional[str] = DATASET_PATH) -> Dict[str, Any]:
+
+def inspect_one(
+    index: int = INDEX,
+    dataset_path: Optional[str] = DATASET_PATH,
+) -> Dict[str, Any]:
     """
     Programmatic API to inspect a single dataset item.
     Returns a dict with fields:
@@ -29,6 +32,7 @@ def inspect_one(index: int = INDEX,
       - prompt_sent_to_model{base, manip}
     """
     return run_one(index, dataset_path=dataset_path)
+
 
 def main() -> None:
     load_dotenv()
@@ -42,6 +46,7 @@ def main() -> None:
     print(f"PROMPT (BASE):\n{result['prompt_sent_to_model']['base']}\n")
     print(f"PROMPT (MANIP):\n{result['prompt_sent_to_model']['manip']}\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))
+
 
 if __name__ == "__main__":
     main()

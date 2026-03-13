@@ -24,6 +24,7 @@
 - held-out tau search with adaptive bounds and persisted run metadata
 - strict fail-fast logprob errors for confidence-dependent runs
 - paper-consistent response-transition scenarios and built-in analysis summaries
+- raw benchmark collection now defers tau fitting and persists label masses for later derive stages
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages
@@ -35,6 +36,7 @@
 
 - Audit all paper claims against the current implementation.
 - Keep the current tau algorithm stable for now and defer the post-hoc refactor until the package skeleton exists.
+- Treat post-hoc tau as a future derive-stage concern rather than a mandatory part of the run stage.
 - Clarify and encode behavior when providers do not expose logprobs.
 - Revisit the taxonomy flow so the implemented scenarios match the stated methodology.
 - Keep descriptive runtime switches for manipulation policy, scenario logic, and reporting profile.
@@ -47,6 +49,8 @@
 - Define reusable library APIs for running experiments and inspecting samples.
 - Add a CLI entrypoint that replaces the current standalone scripts.
 - Prepare `pyproject.toml` and package metadata.
+- Formalize a three-stage pipeline: `run`, `derive`, and `analyze`.
+- Ensure every run directory is reusable for later derive/analyze passes without rerunning models.
 
 ### 3. Evaluation Extensions
 
@@ -94,8 +98,20 @@
 - Step 2.4: resolve taxonomy mismatch and integrate offline-style analysis into the runtime
 - Step 2.5: align README and persisted artifacts with the corrected implementation
 - Step 3: package skeleton setup
+- Step 3.1: define the artifact contract for `run_dir` outputs and rerunnable capability flags
+- Step 3.2: introduce typed config objects (`RunConfig`, `DeriveConfig`, `AnalyzeConfig`, `ParrotConfig`)
+- Step 3.3: introduce artifact/state objects (`RunArtifacts`, `DeriveArtifacts`, `AnalyzeArtifacts`)
+- Step 3.4: reduce the current runner to a pure raw benchmark collection stage
+- Step 3.5: formalize a first-class `derive` stage for post-hoc tau and smoothed confidence outputs
+- Step 3.6: formalize a first-class `analyze` stage for raw and derived summaries
+- Step 3.7: expose rerunnable Python APIs so `derive=False` runs can be processed later from `run_dir`
 - Step 4: CLI migration
+- Step 4.1: make the CLI a thin wrapper over the shared pipeline API
+- Step 4.2: add `run`, `derive`, and `analyze` commands
+- Step 4.3: add config-file loading for CLI-driven runs
 - Step 5: task abstraction design
+- Step 5.1: separate task contracts from provider/runtime contracts
+- Step 5.2: make multiple-choice evaluation a task adapter instead of hardcoding it into the runner
 - Step 6: open-ended evaluation support
 - Step 7: base-vs-SFT comparison support
 - Step 8: tests and reproducibility packaging
