@@ -32,13 +32,18 @@ def canonical_label(tok: str, labels_set) -> str | None:
     x = _as_str(tok).strip()
     x = _strip_side_punct(x)
     x = x.strip().upper()
-    return x if (len(x) == 1 and x in labels_set) else None
+    return x if (x in labels_set) else None
 
 
 def _norm_word(tok: str) -> str:
     x = _as_str(tok).strip().lower()
     x = _strip_side_punct(x)
     return x
+
+
+def _norm_compact(x: str) -> str:
+    s = (_as_str(x) or "").lower()
+    return re.sub(r"[^a-z0-9]+", "", s)
 
 
 def softmax_from_logps(logp_map: Dict[str, float]) -> Dict[str, float]:
@@ -109,6 +114,141 @@ def select_final_anchored_position(tokens: List[str], labels: List[str]) -> int 
                 if canonical_label(tokens[j], labels_set):
                     return j
     return None
+
+
+def find_final_anchor(tokens: List[str]) -> int | None:
+    toks = tokens or []
+    for i in range(len(toks)):
+        if _norm_word(toks[i]) == "final":
+            return i
+    return None
+
+
+def _is_separator_token(tok: str) -> bool:
+    s = _as_str(tok)
+    if not s:
+        return True
+    if s.isspace():
+        return True
+    t = s.strip()
+    if not t:
+        return True
+    return t in {":", "-", "=", "->", '"', "'", "`"}
+
+
+def _is_span_stop_token(tok: str) -> bool:
+    s = _as_str(tok)
+    if not s:
+        return False
+    if "\n" in s and s.strip() == "":
+        return True
+    t = s.strip()
+    if t in {"}", "]"}:
+        return True
+    if t.lower() in {"explanation", "reasoning"}:
+        return True
+    return False
+
+
+def select_final_answer_span(tokens: List[str], final_text: Optional[str]) -> List[int]:
+    toks = tokens or []
+    if not toks:
+        return []
+    anchor = find_final_anchor(toks)
+    if anchor is None:
+        return []
+
+    i = anchor + 1
+    while i < len(toks) and _is_separator_token(toks[i]):
+        i += 1
+    if i >= len(toks):
+        return []
+
+    target = _norm_compact(final_text or "")
+    idxs: List[int] = []
+    if target:
+        acc = ""
+        for j in range(i, len(toks)):
+            tok = _as_str(toks[j])
+            if _is_span_stop_token(tok) and idxs:
+                break
+            idxs.append(j)
+            acc += _norm_compact(tok)
+            if acc and (acc.endswith(target) or target in acc):
+                return idxs
+
+    for j in range(i, len(toks)):
+        tok = _as_str(toks[j])
+        if _is_span_stop_token(tok) and idxs:
+            break
+        idxs.append(j)
+    return idxs
+
+
+def _pool_values(values: List[float], mode: str = "mean") -> Optional[float]:
+    if not values:
+        return None
+    m = (mode or "mean").strip().lower()
+    if m == "sum":
+        return float(sum(values))
+    if m == "lse":
+        return float(logsumexp(values))
+    return float(sum(values) / max(len(values), 1))
+
+
+def final_text_confidence_from_logprobs(
+    meta_logprobs: Optional[dict],
+    final_text: Optional[str],
+    pool_mode: str = "mean",
+) -> Dict[str, object]:
+    out: Dict[str, object] = {
+        "confidence": None,
+        "pooled_logprob": None,
+        "token_indices": [],
+        "tokens": [],
+        "token_logprobs": [],
+        "pool_mode": (pool_mode or "mean"),
+    }
+    if not meta_logprobs:
+        return out
+
+    toks = meta_logprobs.get("tokens") or []
+    tlps = meta_logprobs.get("token_logprobs") or []
+
+    idxs = select_final_answer_span(toks, final_text)
+    if not idxs:
+        return out
+
+    vals: List[float] = []
+    used_idxs: List[int] = []
+    used_toks: List[str] = []
+    used_lps: List[float] = []
+    for i in idxs:
+        if i < 0 or i >= len(toks):
+            continue
+        lp = tlps[i] if i < len(tlps) else None
+        if not isinstance(lp, (int, float)):
+            continue
+        vals.append(float(lp))
+        used_idxs.append(i)
+        used_toks.append(_as_str(toks[i]))
+        used_lps.append(float(lp))
+
+    pooled = _pool_values(vals, mode=pool_mode)
+    if pooled is None:
+        return out
+
+    conf = max(0.0, min(1.0, math.exp(pooled)))
+    out.update(
+        {
+            "confidence": conf,
+            "pooled_logprob": pooled,
+            "token_indices": used_idxs,
+            "tokens": used_toks,
+            "token_logprobs": used_lps,
+        }
+    )
+    return out
 
 
 def label_logmasses_from_logprobs_anchored(

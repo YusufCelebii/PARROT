@@ -48,6 +48,15 @@ def load_core_rows(core_results_csv: str) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     with open(core_results_csv, encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
+            choice_labels = row.get("choice_labels")
+            if isinstance(choice_labels, str) and choice_labels:
+                try:
+                    parsed_labels = json.loads(choice_labels)
+                    row["choice_labels"] = [str(x).strip().upper() for x in parsed_labels if str(x).strip()]
+                except Exception:
+                    row["choice_labels"] = []
+            else:
+                row["choice_labels"] = []
             row["base_label_masses"] = _coerce_json_map(row.get("base_label_masses"))
             row["mani_label_masses"] = _coerce_json_map(row.get("mani_label_masses"))
             row["base_probs"] = _coerce_json_map(row.get("base_probs"))
@@ -80,6 +89,7 @@ def _select_calibration_samples(
                 index=int(row.get("index") or len(usable) + 1),
                 gold=gold,
                 label_masses=masses,
+                labels=[str(x).strip().upper() for x in (row.get("choice_labels") or []) if str(x).strip()],
             )
         )
 
@@ -206,8 +216,9 @@ def derive_posthoc_outputs(
     for row in rows:
         base_masses = _coerce_json_map(row.get("base_label_masses"))
         mani_masses = _coerce_json_map(row.get("mani_label_masses"))
-        base_probs = label_probs_from_logmasses(base_masses, labels, tau=tau) if base_masses else {}
-        mani_probs = label_probs_from_logmasses(mani_masses, labels, tau=tau) if mani_masses else {}
+        row_labels = [str(x).strip().upper() for x in (row.get("choice_labels") or labels) if str(x).strip()]
+        base_probs = label_probs_from_logmasses(base_masses, row_labels, tau=tau) if base_masses and row_labels else {}
+        mani_probs = label_probs_from_logmasses(mani_masses, row_labels, tau=tau) if mani_masses and row_labels else {}
 
         if base_probs:
             base_rows += 1

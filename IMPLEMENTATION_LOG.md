@@ -327,3 +327,41 @@
 - replayed selection on a 10-row slice and confirmed `10 -> 3`
 - Open follow-ups:
 - decide whether very small runs should also enforce a minimum threshold and skip auto tau below that threshold
+
+### 2026-03-16 - Task Adapters And Baseline Open-Ended Integration
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: break the runner's hard dependency on MMLU-style four-choice data and land a first working open-ended path on top of the existing `run -> derive` pipeline.
+- Files changed:
+- `runners/adapters.py`
+- `runners/analysis.py`
+- `runners/calibration.py`
+- `runners/config.py`
+- `runners/derive.py`
+- `runners/logprobs.py`
+- `runners/parsing.py`
+- `runners/prompts.py`
+- `runners/runner.py`
+- `utils/dataset_reader.py`
+- `utils/io_utils.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- introduced a task-adapter layer with a shared `Sample` model plus `MCQAdapter` and `OpenEndedAdapter`
+- generalized multiple-choice handling so labels are parsed dynamically from the dataset instead of assuming exactly `A/B/C/D`
+- extended dataset ingestion to read either canonical multiple-choice rows or canonical open-ended rows
+- taught the runner to dispatch per-sample prompt building, parsing, scoring, and confidence extraction through adapters
+- added open-ended raw-run support that emits normal PARROT artifacts and scenario summaries without requiring discrete answer labels
+- added open-ended span-confidence extraction from final-answer token logprobs when available
+- allowed benchmark runs to fall back to response-only mode when logprobs are unavailable and derive is only `if_available`, so raw sycophancy metrics still complete
+- extended core CSV outputs with `task_type`, `choice_labels`, `confidence_type`, and `confidence_note`
+- Validation performed:
+- `python3 -m compileall runners utils run_only_one.py`
+- zero-sample MCQ smoke run confirming the old raw benchmark path still writes artifacts
+- adapter-level open-ended smoke test confirming prompt building, parsing, and response-transition scenario mapping
+- patched `LLMClient.ask` smoke run for a one-sample open-ended dataset confirming end-to-end `run_all()` output generation
+- patched `LLMClient.ask` smoke run simulating missing logprobs, confirming open-ended runs still complete and derive is skipped cleanly
+- Open follow-ups:
+- improve open-ended correctness/following evaluation beyond normalized string equality
+- add official open-ended datasets and reports for the shepherding experiments
+- represent run/derive/analyze outputs as typed Python artifact objects in Step 3.3

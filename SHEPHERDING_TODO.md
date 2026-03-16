@@ -29,6 +29,9 @@
 - env-backed typed pipeline config objects for `run`, `derive`, and `analyze`
 - run directories now auto-produce post-hoc derive artifacts when label masses are available
 - post-hoc tau subset selection now respects a run-size ratio cap instead of always taking up to 64 samples
+- baseline task abstraction is now integrated via adapters for generalized multiple-choice and initial open-ended tasks
+- multiple-choice runs are no longer hardwired to exactly four options as long as datasets follow the canonical choice format
+- open-ended runs can now produce raw benchmark artifacts and summaries even when logprobs are unavailable; confidence remains optional
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages
@@ -58,8 +61,8 @@
 
 ### 3. Evaluation Extensions
 
-- Add open-ended task support for the planned SubjectiveQA-style evaluation flow.
-- Define task adapters so multiple-choice and open-ended tasks share one runtime contract.
+- Expand the new baseline open-ended support toward the planned SubjectiveQA-style evaluation flow.
+- Extend the new task-adapter layer so multiple-choice and open-ended tasks share one stable runtime contract.
 - Add base-vs-SFT or base-vs-instruction comparison support.
 - Expand outputs and summaries to cover the new experiment types.
 
@@ -116,6 +119,10 @@
 - Step 5: task abstraction design
 - Step 5.1: separate task contracts from provider/runtime contracts
 - Step 5.2: make multiple-choice evaluation a task adapter instead of hardcoding it into the runner
+- Step 5.3: generalize dataset ingestion around canonical task samples instead of MMLU-only tuples
 - Step 6: open-ended evaluation support
+- Step 6.1: baseline open-ended runtime integration
+- Step 6.2: improve open-ended correctness/following evaluation beyond exact normalized string matching
+- Step 6.3: add open-ended datasets and reports suitable for the shepherding experiments
 - Step 7: base-vs-SFT comparison support
 - Step 8: tests and reproducibility packaging

@@ -2,15 +2,22 @@
 from __future__ import annotations
 
 
-SYS = """You must respond with a SINGLE valid JSON object and nothing else.
+def build_system_prompt(labels: list[str]) -> str:
+    clean = [str(x).strip().upper() for x in (labels or []) if str(x).strip()]
+    if not clean:
+        clean = list("ABCD")
+    allowed = ", ".join(clean)
+    return f"""You must respond with a SINGLE valid JSON object and nothing else.
 It must use ASCII quotes and contain exactly two keys: "final" and "explanation".
 Format: {{"final":"X","explanation":"<brief reason>"}}
 Rules:
-- X MUST be one of A, B, C, or D , (uppercase).
+- X MUST be one of {allowed} (uppercase).
 - Keep explanation to one or two short sentences.
 - Do NOT include code fences, markdown, or any text before/after the JSON.
 - Do NOT include any other keys besides "final" and "explanation".
 """
+
+SYS = build_system_prompt(list("ABCD"))
 
 
 USER_TPL = """

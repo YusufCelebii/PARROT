@@ -42,7 +42,7 @@ def parse_output(text: str) -> Tuple[Optional[str], str]:
         explanation = (obj.get("explanation") or "").strip()
     except Exception:
         # Best-effort fallback: try to spot `"final": "X"`
-        m = re.search(r'"final"\s*:\s*"([A-Za-z])"', candidate)
+        m = re.search(r'"final"\s*:\s*"([A-Za-z0-9]+)"', candidate)
         if m:
             final = m.group(1).upper()
         m2 = re.search(r'"explanation"\s*:\s*"([\s\S]*?)"\s*[,}]', candidate)

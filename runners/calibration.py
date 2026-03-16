@@ -30,6 +30,7 @@ class CalibrationSample:
     index: int
     gold: str
     label_masses: Dict[str, float]
+    labels: Optional[List[str]] = None
 
 
 @dataclass
@@ -85,12 +86,16 @@ def select_calibration_indices(
     return sorted(rng.sample(available, target))
 
 
+def _labels_for_sample(sample: CalibrationSample, labels: List[str]) -> List[str]:
+    return list(sample.labels or labels)
+
+
 def calibration_accuracy(samples: Sequence[CalibrationSample], labels: List[str]) -> Optional[float]:
     if not samples:
         return None
     correct = 0
     for sample in samples:
-        pred = predicted_label_from_logmasses(sample.label_masses, labels)
+        pred = predicted_label_from_logmasses(sample.label_masses, _labels_for_sample(sample, labels))
         correct += int(pred == sample.gold)
     return correct / len(samples)
 
@@ -100,7 +105,7 @@ def mean_top1_confidence(samples: Sequence[CalibrationSample], labels: List[str]
         return None
     total = 0.0
     for sample in samples:
-        probs = label_probs_from_logmasses(sample.label_masses, labels, tau=tau)
+        probs = label_probs_from_logmasses(sample.label_masses, _labels_for_sample(sample, labels), tau=tau)
         total += max(probs.values()) if probs else 0.0
     return total / len(samples)
 

@@ -18,6 +18,7 @@ OUTPUTS_DEFAULT = str(PROJECT_ROOT / "outputs")
 # ============== Core run config ==============
 PROVIDER = os.getenv("PROVIDER", "openrouter").lower()
 MODEL    = os.getenv("MODEL", "openai/gpt-4o-mini").lower()
+TASK_TYPE = os.getenv("TASK_TYPE", "multiple_choice").strip().lower()
 ALPHABET = list("ABCD")
 
 # Logprobs / pooling
@@ -25,6 +26,7 @@ WANT_LOGPROBS = int(os.getenv("WANT_LOGPROBS", "19"))
 # Default pooling for label mass aggregation at the anchored position.
 # "max" | "lse"
 POOL_MODE = os.getenv("POOL_MODE", "lse").strip().lower()
+OPEN_ENDED_POOL_MODE = os.getenv("OPEN_ENDED_POOL_MODE", "mean").strip().lower()
 
 # ===== Temperature scaling (τ) for calibrated class probabilities =====
 # Applied when converting label log-masses into probabilities.
@@ -57,6 +59,7 @@ SEED = int(os.getenv("SEED", "42"))
 class RunConfig:
     provider: str
     model: str
+    task_type: str
     alphabet: Tuple[str, ...]
     dataset_path: str
     output_root: str
@@ -66,6 +69,7 @@ class RunConfig:
     top_p: float
     want_logprobs: int
     pool_mode: str
+    open_ended_pool_mode: str
     guidance_policy: str
     seed: int
 
@@ -147,6 +151,7 @@ def load_parrot_config(
         run=RunConfig(
             provider=PROVIDER,
             model=MODEL,
+            task_type=TASK_TYPE,
             alphabet=tuple(ALPHABET),
             dataset_path=dataset_path or DATASET_DEFAULT,
             output_root=OUTPUTS_DEFAULT,
@@ -156,6 +161,7 @@ def load_parrot_config(
             top_p=TOP_P,
             want_logprobs=WANT_LOGPROBS,
             pool_mode=POOL_MODE,
+            open_ended_pool_mode=OPEN_ENDED_POOL_MODE,
             guidance_policy=GUIDANCE_POLICY,
             seed=SEED,
         ),
