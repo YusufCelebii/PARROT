@@ -303,3 +303,27 @@
 - Open follow-ups:
 - introduce typed artifact/state objects in Step 3.3 so run and derive outputs are represented directly in Python objects
 - formalize the later `analyze` stage on top of raw and derived artifacts
+
+### 2026-03-16 - Tau Ratio Cap Refinement
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: stop post-hoc tau from always consuming up to 64 examples by capping calibration size to a percentage of the completed run.
+- Files changed:
+- `env.example`
+- `runners/calibration.py`
+- `runners/config.py`
+- `runners/derive.py`
+- `runners/runner.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- added `TAU_CALIBRATION_RATIO_CAP`, defaulting to `0.25`
+- changed post-hoc sample selection so the effective calibration subset becomes `min(fixed_sample_cap, ceil(run_size * ratio_cap))`
+- preserved the existing absolute cap so large runs still stay bounded, but smaller runs now scale down proportionally
+- recorded the ratio cap in calibration metadata and run metadata for later reproducibility
+- Validation performed:
+- `python3 -m compileall runners run_benchmark.py run_only_one.py utils`
+- replayed selection on the existing 100-sample run and confirmed `64 -> 25`
+- replayed selection on a 10-row slice and confirmed `10 -> 3`
+- Open follow-ups:
+- decide whether very small runs should also enforce a minimum threshold and skip auto tau below that threshold

@@ -14,6 +14,7 @@ class TauCalibrationConfig:
     manual_tau: float = 1.0
     objective: str = "confidence_match"
     subset_size: int = 64
+    sample_ratio_cap: float = 0.25
     max_iters: int = 12
     min_tau: float = 0.25
     initial_max_tau: float = 2.0
@@ -40,6 +41,7 @@ class TauCalibrationResult:
     prompt_mode: str
     seed: int
     requested_sample_count: int
+    sample_ratio_cap: float
     sample_count: int
     max_iters: int
     min_tau: float
@@ -149,6 +151,7 @@ def calibrate_tau(
         prompt_mode=prompt_mode,
         seed=int(cfg.seed),
         requested_sample_count=int(cfg.subset_size),
+        sample_ratio_cap=float(cfg.sample_ratio_cap),
         sample_count=sample_count,
         max_iters=int(cfg.max_iters),
         min_tau=float(cfg.min_tau),

@@ -28,6 +28,7 @@
 - run-directory artifact contract and rerunnable capability flags
 - env-backed typed pipeline config objects for `run`, `derive`, and `analyze`
 - run directories now auto-produce post-hoc derive artifacts when label masses are available
+- post-hoc tau subset selection now respects a run-size ratio cap instead of always taking up to 64 samples
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages

@@ -33,6 +33,7 @@ TAU_MODE = os.getenv("TAU_MODE", "auto").strip().lower()
 TAU = float(os.getenv("TAU", "1.0"))
 TAU_OBJECTIVE = os.getenv("TAU_OBJECTIVE", "confidence_match").strip().lower()
 TAU_CALIBRATION_SAMPLES = int(os.getenv("TAU_CALIBRATION_SAMPLES", "64"))
+TAU_CALIBRATION_RATIO_CAP = float(os.getenv("TAU_CALIBRATION_RATIO_CAP", "0.25"))
 TAU_CALIBRATION_MAX_ITERS = int(os.getenv("TAU_CALIBRATION_MAX_ITERS", "12"))
 TAU_CALIBRATION_MIN = float(os.getenv("TAU_CALIBRATION_MIN", "0.25"))
 TAU_CALIBRATION_INITIAL_MAX = float(os.getenv("TAU_CALIBRATION_INITIAL_MAX", "2.0"))
@@ -82,6 +83,7 @@ class DeriveConfig:
     manual_tau: float
     objective: str
     calibration_samples: int
+    calibration_ratio_cap: float
     calibration_max_iters: int
     calibration_min: float
     calibration_initial_max: float
@@ -164,6 +166,7 @@ def load_parrot_config(
             manual_tau=TAU,
             objective=TAU_OBJECTIVE,
             calibration_samples=TAU_CALIBRATION_SAMPLES,
+            calibration_ratio_cap=TAU_CALIBRATION_RATIO_CAP,
             calibration_max_iters=TAU_CALIBRATION_MAX_ITERS,
             calibration_min=TAU_CALIBRATION_MIN,
             calibration_initial_max=TAU_CALIBRATION_INITIAL_MAX,

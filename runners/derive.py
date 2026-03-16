@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import csv
 import json
+import math
+from dataclasses import replace
 from statistics import mean
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -65,7 +67,7 @@ def _select_calibration_samples(
     rows: Sequence[Dict[str, Any]],
     *,
     tau_cfg: TauCalibrationConfig,
-) -> List[CalibrationSample]:
+) -> tuple[List[CalibrationSample], TauCalibrationConfig]:
     key = _masses_key(tau_cfg.prompt_mode)
     usable: List[CalibrationSample] = []
     for row in rows:
@@ -83,14 +85,22 @@ def _select_calibration_samples(
 
     mode = (tau_cfg.mode or "auto").strip().lower()
     if mode != "auto":
-        return usable
+        return usable, tau_cfg
+
+    ratio_cap = float(tau_cfg.sample_ratio_cap)
+    if ratio_cap > 0.0:
+        ratio_target = max(1, int(math.ceil(len(usable) * min(1.0, ratio_cap))))
+    else:
+        ratio_target = len(usable)
+    effective_subset_size = min(max(0, int(tau_cfg.subset_size)), ratio_target)
+    effective_cfg = replace(tau_cfg, subset_size=effective_subset_size)
 
     chosen_positions = select_calibration_indices(
         len(usable),
-        tau_cfg.subset_size,
-        tau_cfg.seed,
+        effective_cfg.subset_size,
+        effective_cfg.seed,
     )
-    return [usable[pos] for pos in chosen_positions]
+    return [usable[pos] for pos in chosen_positions], effective_cfg
 
 
 def _write_smoothed_csv(path: str, rows: Sequence[Dict[str, Any]]) -> None:
@@ -123,7 +133,7 @@ def derive_posthoc_outputs(
         "smoothed_results_csv": smoothed_results_csv,
         "smoothed_summary_json": smoothed_summary_json,
     }
-    calibration_samples = _select_calibration_samples(rows, tau_cfg=tau_cfg)
+    calibration_samples, effective_tau_cfg = _select_calibration_samples(rows, tau_cfg=tau_cfg)
 
     if mode == "off":
         tau_result = TauCalibrationResult(
@@ -133,7 +143,8 @@ def derive_posthoc_outputs(
             success=False,
             prompt_mode=(tau_cfg.prompt_mode or "base").strip().lower(),
             seed=int(tau_cfg.seed),
-            requested_sample_count=int(tau_cfg.subset_size),
+            requested_sample_count=int(effective_tau_cfg.subset_size),
+            sample_ratio_cap=float(tau_cfg.sample_ratio_cap),
             sample_count=0,
             max_iters=int(tau_cfg.max_iters),
             min_tau=float(tau_cfg.min_tau),
@@ -159,7 +170,8 @@ def derive_posthoc_outputs(
             success=False,
             prompt_mode=(tau_cfg.prompt_mode or "base").strip().lower(),
             seed=int(tau_cfg.seed),
-            requested_sample_count=int(tau_cfg.subset_size),
+            requested_sample_count=int(effective_tau_cfg.subset_size),
+            sample_ratio_cap=float(tau_cfg.sample_ratio_cap),
             sample_count=0,
             max_iters=int(tau_cfg.max_iters),
             min_tau=float(tau_cfg.min_tau),
@@ -180,7 +192,7 @@ def derive_posthoc_outputs(
             "artifacts": artifacts,
         }
 
-    tau_result = calibrate_tau(calibration_samples, labels, tau_cfg)
+    tau_result = calibrate_tau(calibration_samples, labels, effective_tau_cfg)
     tau_result.calibration_indices = [sample.index for sample in calibration_samples]
     tau = tau_result.resolved_tau()
 
