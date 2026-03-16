@@ -27,6 +27,7 @@
 - raw benchmark collection now defers tau fitting and persists label masses for later derive stages
 - run-directory artifact contract and rerunnable capability flags
 - env-backed typed pipeline config objects for `run`, `derive`, and `analyze`
+- run directories now auto-produce post-hoc derive artifacts when label masses are available
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages

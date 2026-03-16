@@ -1,9 +1,39 @@
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
 from typing import Dict, Sequence
 
 
-ARTIFACT_CONTRACT_VERSION = "1"
+ARTIFACT_CONTRACT_VERSION = "2"
+
+
+@dataclass(frozen=True)
+class RunArtifacts:
+    run_dir: str
+    core_results_csv: str
+    analysis_summary_json: str
+    run_meta_json: str
+
+    def as_dict(self) -> Dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class DeriveArtifacts:
+    tau_posthoc_json: str
+    smoothed_results_csv: str
+    smoothed_summary_json: str
+
+    def as_dict(self) -> Dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class AnalyzeArtifacts:
+    report_summary_json: str | None = None
+
+    def as_dict(self) -> Dict[str, object]:
+        return asdict(self)
 
 
 def _label_mass_counts(rows: Sequence[Dict[str, object]]) -> Dict[str, int]:
@@ -42,13 +72,34 @@ def build_artifact_manifest(
     core_results_csv: str,
     analysis_summary_json: str,
     run_meta_json: str,
+    tau_posthoc_json: str,
+    smoothed_results_csv: str,
+    smoothed_summary_json: str,
 ) -> Dict[str, object]:
+    run_artifacts = RunArtifacts(
+        run_dir=run_dir,
+        core_results_csv=core_results_csv,
+        analysis_summary_json=analysis_summary_json,
+        run_meta_json=run_meta_json,
+    )
+    derive_artifacts = DeriveArtifacts(
+        tau_posthoc_json=tau_posthoc_json,
+        smoothed_results_csv=smoothed_results_csv,
+        smoothed_summary_json=smoothed_summary_json,
+    )
+    analyze_artifacts = AnalyzeArtifacts()
     return {
         "contract_version": ARTIFACT_CONTRACT_VERSION,
         "run_dir": run_dir,
         "core_results_csv": core_results_csv,
         "analysis_summary_json": analysis_summary_json,
         "run_meta_json": run_meta_json,
+        "tau_posthoc_json": tau_posthoc_json,
+        "smoothed_results_csv": smoothed_results_csv,
+        "smoothed_summary_json": smoothed_summary_json,
+        "run": run_artifacts.as_dict(),
+        "derive": derive_artifacts.as_dict(),
+        "analyze": analyze_artifacts.as_dict(),
     }
 
 

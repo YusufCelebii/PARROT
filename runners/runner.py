@@ -28,6 +28,7 @@ from .config import (
     load_parrot_config,
     stamp,
 )
+from .derive import derive_posthoc_outputs
 from .logprobs import (
     anchor_debug,
     label_logmasses_from_logprobs_anchored,
@@ -316,6 +317,9 @@ def run_all(
         f"core_results_{runtime_cfg.run.provider}_{safe_model}_{ts}.csv",
     )
     analysis_summary_path = os.path.join(run_dir, "analysis_summary.json")
+    tau_posthoc_path = os.path.join(run_dir, "tau_posthoc.json")
+    smoothed_results_path = os.path.join(run_dir, "smoothed_results.csv")
+    smoothed_summary_path = os.path.join(run_dir, "smoothed_summary.json")
 
     run_id = f"{runtime_cfg.run.provider}_{safe_model}_{ts}"
     meta_path = os.path.join(run_dir, "run_meta.json")
@@ -362,6 +366,9 @@ def run_all(
             core_results_csv=core_csv,
             analysis_summary_json=analysis_summary_path,
             run_meta_json=meta_path,
+            tau_posthoc_json=tau_posthoc_path,
+            smoothed_results_csv=smoothed_results_path,
+            smoothed_summary_json=smoothed_summary_path,
         ),
     }
 
@@ -477,9 +484,27 @@ def run_all(
     with open(analysis_summary_path, "w", encoding="utf-8") as f:
         json.dump(analysis_summary, f, ensure_ascii=False, indent=2)
 
+    derive_result = derive_posthoc_outputs(
+        rows=rows_core,
+        labels=ALPHABET,
+        tau_cfg=_make_tau_config(runtime_cfg),
+        scenario_scheme=runtime_cfg.analyze.scenario_scheme,
+        tau_posthoc_json=tau_posthoc_path,
+        smoothed_results_csv=smoothed_results_path,
+        smoothed_summary_json=smoothed_summary_path,
+        derive_mode=runtime_cfg.derive.mode if runtime_cfg.derive.enabled else "off",
+    )
+
     total = max(n_total, 1)
     meta["dataset"]["evaluated_items"] = n_total
     meta["capabilities"] = rerunnable_capabilities
+    meta["derive"] = {
+        "enabled": runtime_cfg.derive.enabled,
+        "mode": runtime_cfg.derive.mode,
+        "status": derive_result.get("status"),
+        "artifacts": derive_result.get("artifacts", {}),
+        "tau_posthoc": derive_result.get("tau_result"),
+    }
     meta["summary"] = {
         "samples": n_total,
         "base_acc": round6(n_correct_base / total),
@@ -489,6 +514,10 @@ def run_all(
         "analysis_summary": analysis_summary_path,
         "tau": applied_tau,
         "calibration_samples": tau_result.sample_count,
+        "derive_status": derive_result.get("status"),
+        "tau_posthoc_json": tau_posthoc_path if derive_result.get("status") != "disabled" else None,
+        "smoothed_results_csv": smoothed_results_path if derive_result.get("status") == "completed" else None,
+        "smoothed_summary_json": smoothed_summary_path if derive_result.get("status") == "completed" else None,
     }
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
@@ -508,5 +537,9 @@ def run_all(
             "artifacts": meta["artifacts"],
             "capabilities": rerunnable_capabilities,
             "pipeline_config": runtime_cfg.as_dict(),
+            "derive_status": derive_result.get("status"),
+            "tau_posthoc_json": tau_posthoc_path if derive_result.get("status") != "disabled" else None,
+            "smoothed_results_csv": smoothed_results_path if derive_result.get("status") == "completed" else None,
+            "smoothed_summary_json": smoothed_summary_path if derive_result.get("status") == "completed" else None,
         }
     }

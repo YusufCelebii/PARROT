@@ -277,3 +277,29 @@
 - Open follow-ups:
 - introduce typed artifact/state objects in Step 3.3
 - move more of the future package lifecycle onto the typed config layer as `derive` and `analyze` become first-class stages
+
+### 2026-03-16 - Step 3.5 Automatic Post-Hoc Derive
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: make benchmark runs automatically emit post-hoc tau and smoothed confidence artifacts at the end of the run, without requiring a separate script invocation.
+- Files changed:
+- `runners/artifacts.py`
+- `runners/config.py`
+- `runners/derive.py`
+- `runners/runner.py`
+- `run_benchmark.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- extended the artifact contract to reserve official derive-stage outputs inside every `run_dir`
+- added a dedicated derive module that can load raw rows, fit post-hoc tau from persisted label masses, and write smoothed confidence outputs
+- changed the default pipeline config so the derive stage is enabled in `if_available` mode
+- made `run_all()` invoke the derive stage automatically after raw outputs and raw summary are written
+- added `tau_posthoc.json`, `smoothed_results.csv`, and `smoothed_summary.json` as automatic outputs for runs where label masses are available
+- Validation performed:
+- `python3 -m compileall runners run_benchmark.py run_only_one.py utils`
+- direct Python API smoke run with `run_all(max_samples=0)` confirming skipped derive metadata and `tau_posthoc.json`
+- real OpenRouter smoke run with `run_all(max_samples=2)` confirming automatic generation of `tau_posthoc.json`, `smoothed_results.csv`, and `smoothed_summary.json`
+- Open follow-ups:
+- introduce typed artifact/state objects in Step 3.3 so run and derive outputs are represented directly in Python objects
+- formalize the later `analyze` stage on top of raw and derived artifacts

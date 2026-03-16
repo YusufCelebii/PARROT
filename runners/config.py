@@ -158,7 +158,7 @@ def load_parrot_config(
             seed=SEED,
         ),
         derive=DeriveConfig(
-            enabled=False,
+            enabled=True,
             mode="if_available",
             tau_mode=TAU_MODE,
             manual_tau=TAU,

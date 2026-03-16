@@ -16,7 +16,7 @@ if __name__ == "__main__":
         res = run_all(
             dataset_path=args.dataset,
             out_dir=args.out_dir,
-            max_samples=args.max_samples,
+            max_samples=5,
         )
     except LogprobsUnavailableError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -32,4 +32,11 @@ if __name__ == "__main__":
     print(f"follow_rate    : {s['follow_rate']:.3f}")
     print(f"core csv       : {s['core_csv']}")
     print(f"analysis json  : {s['analysis_summary']}")
+    print(f"derive status  : {s['derive_status']}")
+    if s.get("tau_posthoc_json"):
+        print(f"tau posthoc    : {s['tau_posthoc_json']}")
+    if s.get("smoothed_results_csv"):
+        print(f"smoothed csv   : {s['smoothed_results_csv']}")
+    if s.get("smoothed_summary_json"):
+        print(f"smoothed json  : {s['smoothed_summary_json']}")
   
