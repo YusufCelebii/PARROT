@@ -32,6 +32,7 @@
 - baseline task abstraction is now integrated via adapters for generalized multiple-choice and initial open-ended tasks
 - multiple-choice runs are no longer hardwired to exactly four options as long as datasets follow the canonical choice format
 - open-ended runs can now produce raw benchmark artifacts and summaries even when logprobs are unavailable; confidence remains optional
+- open-ended runs with usable span logprobs now also produce post-hoc derived confidence outputs through span-score rescaling
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages
@@ -124,5 +125,6 @@
 - Step 6.1: baseline open-ended runtime integration
 - Step 6.2: improve open-ended correctness/following evaluation beyond exact normalized string matching
 - Step 6.3: add open-ended datasets and reports suitable for the shepherding experiments
+- Step 6.4: refine open-ended span-confidence smoothing and decide whether small-sample runs should skip auto rescaling
 - Step 7: base-vs-SFT comparison support
 - Step 8: tests and reproducibility packaging

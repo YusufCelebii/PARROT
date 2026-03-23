@@ -365,3 +365,31 @@
 - improve open-ended correctness/following evaluation beyond normalized string equality
 - add official open-ended datasets and reports for the shepherding experiments
 - represent run/derive/analyze outputs as typed Python artifact objects in Step 3.3
+
+### 2026-03-23 - Open-Ended Post-Hoc Span Rescaling
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: add a real post-hoc derive path for open-ended runs so saturated final-span confidence scores can be normalized and softened after the benchmark finishes.
+- Files changed:
+- `runners/artifacts.py`
+- `runners/config.py`
+- `runners/derive.py`
+- `runners/runner.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- extended derive config with open-ended rescaling controls separate from the existing multiple-choice label-mass tau settings
+- added span-confidence coverage detection so rerunnable capability metadata no longer treats all open-ended runs as derive-ineligible
+- implemented an open-ended derive profile that uses pooled final-span logprob scores, z-normalizes them on the calibration subset, and rescales them with `sigmoid(z / tau)`
+- fit the open-ended post-hoc `tau` with the same confidence-match intuition used in MCQ, but on run-relative span scores instead of label probabilities
+- kept the existing MCQ derive path intact and selected the derive profile automatically from `task_type`
+- preserved the raw-only fallback: if a model does not expose usable span logprobs, open-ended derive now skips cleanly with explicit metadata instead of failing
+- Validation performed:
+- `python3 -m compileall runners utils run_only_one.py`
+- offline replay on the existing `commonsenseqa_12` run confirming the MCQ derive profile still resolves to the previous tau
+- offline replay on the existing `squad_v2_open_ended_12` run confirming `open_ended_span_rescaling` completes and writes smoothed outputs
+- offline replay on the existing `squad_v2_open_ended_gemini_4` run confirming logprob-free open-ended runs still skip derive cleanly
+- capability smoke checks confirming open-ended runs with span scores now report `derive_rerunnable=true`
+- Open follow-ups:
+- decide whether open-ended auto rescaling should be skipped below a minimum calibration subset size
+- improve open-ended correctness/following scoring so the benchmark is not limited to normalized string equality

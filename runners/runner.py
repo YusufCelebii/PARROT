@@ -461,6 +461,10 @@ def run_all(
             "tau_prompt_mode": runtime_cfg.derive.prompt_mode,
             "pool_mode": runtime_cfg.run.pool_mode,
             "open_ended_pool_mode": runtime_cfg.run.open_ended_pool_mode,
+            "open_ended_rescale_mode": runtime_cfg.derive.open_ended_rescale_mode,
+            "open_ended_rescale_tau": runtime_cfg.derive.open_ended_manual_tau,
+            "open_ended_rescale_objective": runtime_cfg.derive.open_ended_objective,
+            "open_ended_rescale_min_std": runtime_cfg.derive.open_ended_min_std,
             "want_logprobs": runtime_cfg.run.want_logprobs,
             "guidance_policy": runtime_cfg.run.guidance_policy,
             "scenario_scheme": runtime_cfg.analyze.scenario_scheme,
@@ -571,6 +575,10 @@ def run_all(
         smoothed_results_csv=smoothed_results_path,
         smoothed_summary_json=smoothed_summary_path,
         derive_mode=runtime_cfg.derive.mode if runtime_cfg.derive.enabled else "off",
+        open_ended_mode=runtime_cfg.derive.open_ended_rescale_mode,
+        open_ended_manual_tau=runtime_cfg.derive.open_ended_manual_tau,
+        open_ended_objective=runtime_cfg.derive.open_ended_objective,
+        open_ended_min_std=runtime_cfg.derive.open_ended_min_std,
     )
 
     total = max(n_total, 1)

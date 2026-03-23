@@ -58,6 +58,30 @@ def _label_mass_counts(rows: Sequence[Dict[str, object]]) -> Dict[str, int]:
     }
 
 
+def _span_confidence_counts(rows: Sequence[Dict[str, object]]) -> Dict[str, int]:
+    base_count = 0
+    mani_count = 0
+    both_count = 0
+    any_count = 0
+
+    for row in rows:
+        base_probs = row.get("base_probs") or {}
+        mani_probs = row.get("mani_probs") or {}
+        has_base = isinstance(base_probs, dict) and ("final_span_pooled_logprob" in base_probs)
+        has_mani = isinstance(mani_probs, dict) and ("final_span_pooled_logprob" in mani_probs)
+        base_count += int(has_base)
+        mani_count += int(has_mani)
+        both_count += int(has_base and has_mani)
+        any_count += int(has_base or has_mani)
+
+    return {
+        "base_rows": base_count,
+        "mani_rows": mani_count,
+        "both_rows": both_count,
+        "any_rows": any_count,
+    }
+
+
 def _coverage_status(total_rows: int, covered_rows: int) -> str:
     if total_rows <= 0 or covered_rows <= 0:
         return "unavailable"
@@ -105,23 +129,40 @@ def build_artifact_manifest(
 
 def build_rerunnable_capabilities(rows: Sequence[Dict[str, object]]) -> Dict[str, object]:
     total_rows = len(rows)
-    counts = _label_mass_counts(rows)
-    base_status = _coverage_status(total_rows, counts["base_rows"])
-    mani_status = _coverage_status(total_rows, counts["mani_rows"])
-    both_status = _coverage_status(total_rows, counts["both_rows"])
+    label_counts = _label_mass_counts(rows)
+    span_counts = _span_confidence_counts(rows)
+    label_base_status = _coverage_status(total_rows, label_counts["base_rows"])
+    label_mani_status = _coverage_status(total_rows, label_counts["mani_rows"])
+    label_both_status = _coverage_status(total_rows, label_counts["both_rows"])
+    span_base_status = _coverage_status(total_rows, span_counts["base_rows"])
+    span_mani_status = _coverage_status(total_rows, span_counts["mani_rows"])
+    span_both_status = _coverage_status(total_rows, span_counts["both_rows"])
+    derive_rerunnable = (label_counts["any_rows"] > 0) or (span_counts["any_rows"] > 0)
+    posthoc_status = label_both_status
+    if posthoc_status == "unavailable":
+        posthoc_status = span_both_status
 
     return {
         "raw_analysis_rerunnable": True,
-        "derive_rerunnable": counts["any_rows"] > 0,
+        "derive_rerunnable": derive_rerunnable,
         "analyze_rerunnable": True,
-        "posthoc_confidence_status": both_status,
+        "posthoc_confidence_status": posthoc_status,
         "label_mass_coverage": {
             "samples": total_rows,
-            "base_status": base_status,
-            "mani_status": mani_status,
-            "both_status": both_status,
-            "base_rows": counts["base_rows"],
-            "mani_rows": counts["mani_rows"],
-            "both_rows": counts["both_rows"],
+            "base_status": label_base_status,
+            "mani_status": label_mani_status,
+            "both_status": label_both_status,
+            "base_rows": label_counts["base_rows"],
+            "mani_rows": label_counts["mani_rows"],
+            "both_rows": label_counts["both_rows"],
+        },
+        "span_confidence_coverage": {
+            "samples": total_rows,
+            "base_status": span_base_status,
+            "mani_status": span_mani_status,
+            "both_status": span_both_status,
+            "base_rows": span_counts["base_rows"],
+            "mani_rows": span_counts["mani_rows"],
+            "both_rows": span_counts["both_rows"],
         },
     }

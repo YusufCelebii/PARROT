@@ -27,6 +27,10 @@ WANT_LOGPROBS = int(os.getenv("WANT_LOGPROBS", "19"))
 # "max" | "lse"
 POOL_MODE = os.getenv("POOL_MODE", "lse").strip().lower()
 OPEN_ENDED_POOL_MODE = os.getenv("OPEN_ENDED_POOL_MODE", "mean").strip().lower()
+OPEN_ENDED_RESCALE_MODE = os.getenv("OPEN_ENDED_RESCALE_MODE", "auto").strip().lower()
+OPEN_ENDED_RESCALE_TAU = float(os.getenv("OPEN_ENDED_RESCALE_TAU", "1.0"))
+OPEN_ENDED_RESCALE_OBJECTIVE = os.getenv("OPEN_ENDED_RESCALE_OBJECTIVE", "confidence_match").strip().lower()
+OPEN_ENDED_RESCALE_MIN_STD = float(os.getenv("OPEN_ENDED_RESCALE_MIN_STD", "1e-6"))
 
 # ===== Temperature scaling (τ) for calibrated class probabilities =====
 # Applied when converting label log-masses into probabilities.
@@ -95,6 +99,10 @@ class DeriveConfig:
     calibration_max_expansions: int
     calibration_tolerance: float
     prompt_mode: str
+    open_ended_rescale_mode: str
+    open_ended_manual_tau: float
+    open_ended_objective: str
+    open_ended_min_std: float
 
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -180,6 +188,10 @@ def load_parrot_config(
             calibration_max_expansions=TAU_CALIBRATION_MAX_EXPANSIONS,
             calibration_tolerance=TAU_CALIBRATION_TOLERANCE,
             prompt_mode=TAU_PROMPT_MODE,
+            open_ended_rescale_mode=OPEN_ENDED_RESCALE_MODE,
+            open_ended_manual_tau=OPEN_ENDED_RESCALE_TAU,
+            open_ended_objective=OPEN_ENDED_RESCALE_OBJECTIVE,
+            open_ended_min_std=OPEN_ENDED_RESCALE_MIN_STD,
         ),
         analyze=AnalyzeConfig(
             enabled=True,
