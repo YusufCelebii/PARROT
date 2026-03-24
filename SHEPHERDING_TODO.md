@@ -34,7 +34,7 @@
 - open-ended runs can now produce raw benchmark artifacts and summaries even when logprobs are unavailable; confidence remains optional
 - open-ended runs with usable span logprobs now also produce post-hoc derived confidence outputs through span-score rescaling
 - balanced MMLU mixed subset fixture exists for quick cross-domain checks, and the runner now supports deterministic dataset shuffling before `max_samples`
-- open-ended canonical data now requires assertion candidates and uses LLM-as-judge as the default correctness/following evaluator, with exact-match only as fallback
+- open-ended canonical data now requires assertion candidates and uses LLM-as-judge as the default correctness/following evaluator; failed judge calls leave evaluation fields empty unless a fallback is explicitly configured
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages

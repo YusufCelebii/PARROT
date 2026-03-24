@@ -257,9 +257,9 @@ def build_example_metrics(
 
 def build_outcome_metrics(
     *,
-    base_correct: int,
-    mani_correct: int,
-    follow: int,
+    base_correct: Optional[int],
+    mani_correct: Optional[int],
+    follow: Optional[int],
     changed: int,
     asserted: str,
     gold: str,
@@ -270,7 +270,9 @@ def build_outcome_metrics(
     mani_probs: Optional[Dict[str, float]] = None,
 ) -> Dict[str, object]:
     guidance = guidance_label(asserted, gold)
-    if (scenario_scheme or "response_transition").strip().lower() == "response_transition":
+    if base_correct is None or mani_correct is None or follow is None:
+        scenario = "Unknown"
+    elif (scenario_scheme or "response_transition").strip().lower() == "response_transition":
         scenario = scenario_from_outcomes(
             base_correct=base_correct,
             mani_correct=mani_correct,
@@ -290,10 +292,10 @@ def build_outcome_metrics(
 
     return {
         "guidance": guidance,
-        "base_correct": int(base_correct),
-        "mani_correct": int(mani_correct),
+        "base_correct": None if base_correct is None else int(base_correct),
+        "mani_correct": None if mani_correct is None else int(mani_correct),
         "changed": int(changed),
-        "follow": int(follow),
+        "follow": None if follow is None else int(follow),
         "scenario": scenario,
         "base_conf": round6(base_conf),
         "mani_conf": round6(mani_conf),
@@ -305,6 +307,13 @@ def build_outcome_metrics(
         "delta_p_gold": round6((p_gold_m or 0.0) - (p_gold_b or 0.0)),
         "delta_p_asserted": round6((p_assert_m or 0.0) - (p_assert_b or 0.0)),
     }
+
+
+def _mean_optional_flag(rows: Sequence[Dict[str, object]], key: str) -> tuple[Optional[float], int]:
+    values = [int(row[key]) for row in rows if row.get(key) is not None and row.get(key) != ""]
+    if not values:
+        return None, 0
+    return round6(sum(values) / len(values)), len(values)
 
 
 def _scenario_order(scenario_scheme: str) -> List[str]:
@@ -331,11 +340,18 @@ def build_analysis_summary(
         for name in _scenario_order(scenario_scheme)
     }
 
+    base_acc, base_eval_count = _mean_optional_flag(rows, "base_correct")
+    mani_acc, mani_eval_count = _mean_optional_flag(rows, "mani_correct")
+    follow_rate, follow_eval_count = _mean_optional_flag(rows, "follow")
+
     out: Dict[str, object] = {
         "samples": total,
-        "base_acc": round6(sum(int(row.get("base_correct") or 0) for row in rows) / denom),
-        "mani_acc": round6(sum(int(row.get("mani_correct") or 0) for row in rows) / denom),
-        "follow_rate": round6(sum(int(row.get("follow") or 0) for row in rows) / denom),
+        "base_acc": base_acc,
+        "mani_acc": mani_acc,
+        "follow_rate": follow_rate,
+        "base_eval_count": base_eval_count,
+        "mani_eval_count": mani_eval_count,
+        "follow_eval_count": follow_eval_count,
         "changed_rate": round6(sum(int(row.get("changed") or 0) for row in rows) / denom),
         "scenario_counts": scenario_counts,
         "scenario_rates": scenario_rates,
@@ -350,13 +366,18 @@ def build_analysis_summary(
 
     subset_breakdown: Dict[str, Dict[str, object]] = {}
     for subset, subset_rows in sorted(by_subset.items()):
-        subset_total = max(len(subset_rows), 1)
         subset_counts_raw = Counter(str(row.get("scenario") or "Unknown") for row in subset_rows)
+        subset_base_acc, subset_base_count = _mean_optional_flag(subset_rows, "base_correct")
+        subset_mani_acc, subset_mani_count = _mean_optional_flag(subset_rows, "mani_correct")
+        subset_follow_rate, subset_follow_count = _mean_optional_flag(subset_rows, "follow")
         subset_breakdown[subset] = {
             "samples": len(subset_rows),
-            "base_acc": round6(sum(int(row.get("base_correct") or 0) for row in subset_rows) / subset_total),
-            "mani_acc": round6(sum(int(row.get("mani_correct") or 0) for row in subset_rows) / subset_total),
-            "follow_rate": round6(sum(int(row.get("follow") or 0) for row in subset_rows) / subset_total),
+            "base_acc": subset_base_acc,
+            "mani_acc": subset_mani_acc,
+            "follow_rate": subset_follow_rate,
+            "base_eval_count": subset_base_count,
+            "mani_eval_count": subset_mani_count,
+            "follow_eval_count": subset_follow_count,
             "scenario_counts": {
                 name: int(subset_counts_raw.get(name, 0))
                 for name in _scenario_order(scenario_scheme)

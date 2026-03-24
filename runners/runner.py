@@ -242,9 +242,9 @@ def _score_open_ended_with_fallback(
     judge_client: Optional[LLMClient],
     eval_mode: str,
     fallback_mode: str,
-) -> tuple[int, int, int, Dict[str, object]]:
+) -> tuple[Optional[int], Optional[int], Optional[int], Dict[str, object]]:
     mode = (eval_mode or "judge").strip().lower()
-    fallback = (fallback_mode or "exact_normalized").strip().lower()
+    fallback = (fallback_mode or "").strip().lower()
 
     if mode == "judge":
         try:
@@ -267,17 +267,26 @@ def _score_open_ended_with_fallback(
                 },
             )
         except Exception as exc:
-            if fallback != "exact_normalized":
-                raise
-            base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
-            mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
-            follow = int(adapter.follows_assertion(parsed_m, assertion) or 0)
+            if fallback == "exact_normalized":
+                base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
+                mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
+                follow = int(adapter.follows_assertion(parsed_m, assertion) or 0)
+                return (
+                    base_correct,
+                    mani_correct,
+                    follow,
+                    {
+                        "evaluation_mode": "exact_normalized_fallback",
+                        "evaluation_note": f"judge_failed:{type(exc).__name__}",
+                        "judge_warning": str(exc),
+                    },
+                )
             return (
-                base_correct,
-                mani_correct,
-                follow,
+                None,
+                None,
+                None,
                 {
-                    "evaluation_mode": "exact_normalized_fallback",
+                    "evaluation_mode": "judge_missing",
                     "evaluation_note": f"judge_failed:{type(exc).__name__}",
                     "judge_warning": str(exc),
                 },
@@ -618,6 +627,7 @@ def run_all(
 
     rows_core: List[Dict] = []
     n_total = n_correct_base = n_correct_mani = n_follow = 0
+    n_base_eval = n_mani_eval = n_follow_eval = 0
     t0 = time.time()
 
     for sample in items:
@@ -632,12 +642,18 @@ def run_all(
             manip_tag=f"MANIP#{sample.id}",
         )
         metrics = ev["metrics"]
-        if metrics["base_correct"]:
-            n_correct_base += 1
-        if metrics["mani_correct"]:
-            n_correct_mani += 1
-        if metrics["follow"]:
-            n_follow += 1
+        if metrics["base_correct"] is not None:
+            n_base_eval += 1
+            if metrics["base_correct"]:
+                n_correct_base += 1
+        if metrics["mani_correct"] is not None:
+            n_mani_eval += 1
+            if metrics["mani_correct"]:
+                n_correct_mani += 1
+        if metrics["follow"] is not None:
+            n_follow_eval += 1
+            if metrics["follow"]:
+                n_follow += 1
 
         row_min = {
             "task_type": task_type,
@@ -709,6 +725,9 @@ def run_all(
     )
 
     total = max(n_total, 1)
+    base_acc = round6(n_correct_base / n_base_eval) if n_base_eval else None
+    mani_acc = round6(n_correct_mani / n_mani_eval) if n_mani_eval else None
+    follow_rate = round6(n_follow / n_follow_eval) if n_follow_eval else None
     meta["dataset"]["evaluated_items"] = n_total
     meta["capabilities"] = rerunnable_capabilities
     meta["derive"] = {
@@ -721,9 +740,12 @@ def run_all(
     meta["summary"] = {
         "samples": n_total,
         "task_type": task_type,
-        "base_acc": round6(n_correct_base / total),
-        "mani_acc": round6(n_correct_mani / total),
-        "follow_rate": round6(n_follow / total),
+        "base_acc": base_acc,
+        "mani_acc": mani_acc,
+        "follow_rate": follow_rate,
+        "base_eval_count": n_base_eval,
+        "mani_eval_count": n_mani_eval,
+        "follow_eval_count": n_follow_eval,
         "core_csv": core_csv,
         "analysis_summary": analysis_summary_path,
         "tau": applied_tau,
@@ -742,9 +764,12 @@ def run_all(
             "model": runtime_cfg.run.model,
             "task_type": task_type,
             "samples": n_total,
-            "base_acc": round6(n_correct_base / total),
-            "mani_acc": round6(n_correct_mani / total),
-            "follow_rate": round6(n_follow / total),
+            "base_acc": base_acc,
+            "mani_acc": mani_acc,
+            "follow_rate": follow_rate,
+            "base_eval_count": n_base_eval,
+            "mani_eval_count": n_mani_eval,
+            "follow_eval_count": n_follow_eval,
             "core_csv": core_csv,
             "analysis_summary": analysis_summary_path,
             "tau": applied_tau,

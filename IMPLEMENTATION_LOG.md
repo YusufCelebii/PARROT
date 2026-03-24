@@ -440,10 +440,11 @@
 - changed open-ended runtime evaluation so judge mode is the default, while exact normalized matching remains only as an explicit fallback path
 - persisted `evaluation_mode` and `evaluation_note` into core CSV rows so later analysis can distinguish judge-scored rows from fallback-scored rows
 - bounded judge retries so malformed or failing evaluator responses do not hang the benchmark indefinitely
+- refined the default failure path so judge mode now leaves evaluation fields empty after bounded retries instead of silently degrading to exact string matching
 - Validation performed:
 - `python3 -m compileall runners utils run_only_one.py`
 - mocked end-to-end open-ended smoke run confirming judge-scored rows produce `evaluation_mode=judge`
-- mocked fallback smoke run confirming evaluator failures degrade to `exact_normalized_fallback` instead of hanging
+- mocked failure smoke run confirming judge errors now leave open-ended evaluation fields empty instead of forcing a string-match fallback
 - dataset-reader smoke test confirming open-ended rows without `assertion` or `assertions` now fail fast
 - Open follow-ups:
 - improve judge prompts and scoring criteria for harder open-ended domains once real benchmark datasets are selected
