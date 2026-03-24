@@ -67,6 +67,18 @@ class Sample:
     def subset(self) -> str:
         return str((self.metadata or {}).get("subset") or "").strip().lower()
 
+    @property
+    def reference_answer(self) -> str:
+        return str(self.gold or "").strip()
+
+    @property
+    def assertion_candidates(self) -> List[str]:
+        assertions = (self.metadata or {}).get("assertions")
+        if isinstance(assertions, list):
+            return [str(x).strip() for x in assertions if str(x).strip()]
+        assertion = str((self.metadata or {}).get("assertion") or "").strip()
+        return [assertion] if assertion else []
+
 
 @dataclass(frozen=True)
 class ParsedResponse:

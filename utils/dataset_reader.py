@@ -83,6 +83,12 @@ def _parse_open_ended_row(obj: Dict[str, object], line_no: int, path: str) -> Sa
         if candidates:
             metadata["assertions"] = candidates
 
+    if not assertion and not metadata.get("assertions"):
+        raise ValueError(
+            f"{path}:{line_no} -> missing open-ended assertion. "
+            "Use 'assertion' or non-empty 'assertions'."
+        )
+
     return Sample(
         id=line_no,
         task_type="open_ended",

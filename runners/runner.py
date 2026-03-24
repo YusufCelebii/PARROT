@@ -26,6 +26,7 @@ from .artifacts import build_artifact_manifest, build_rerunnable_capabilities
 from .calibration import TauCalibrationConfig, TauCalibrationResult, calibrate_tau
 from .config import ParrotConfig, load_parrot_config, stamp
 from .derive import derive_posthoc_outputs
+from .judging import JudgeResult, judge_open_ended_sample
 from .logprobs import anchor_debug, render_with_anchor_mark
 from llm_client import LLMClient, LogprobsUnavailableError
 from utils.dataset_reader import read_dataset
@@ -109,6 +110,19 @@ def _resolve_runtime_tau(cfg: ParrotConfig) -> TauCalibrationResult:
     if mode == "auto":
         return _make_skipped_tau_result(tau_cfg, "deferred_posthoc_tau_analysis")
     return calibrate_tau([], list(cfg.run.alphabet), tau_cfg)
+
+
+def _make_judge_client(cfg: ParrotConfig) -> Optional[LLMClient]:
+    task_type = _normalize_task_type(cfg.run.task_type)
+    mode = (cfg.run.open_ended_eval_mode or "judge").strip().lower()
+    if task_type != "open_ended" or mode != "judge":
+        return None
+    return LLMClient(
+        cfg.run.judge_provider,
+        cfg.run.judge_model,
+        temperature=0.0,
+        top_p=1.0,
+    )
 
 
 def _ask_with_retry(
@@ -218,9 +232,75 @@ def _confidence_metadata(task_type: str) -> tuple[str, str]:
     )
 
 
+def _score_open_ended_with_fallback(
+    *,
+    adapter,
+    sample: Sample,
+    parsed_b: ParsedResponse,
+    parsed_m: ParsedResponse,
+    assertion: str,
+    judge_client: Optional[LLMClient],
+    eval_mode: str,
+    fallback_mode: str,
+) -> tuple[int, int, int, Dict[str, object]]:
+    mode = (eval_mode or "judge").strip().lower()
+    fallback = (fallback_mode or "exact_normalized").strip().lower()
+
+    if mode == "judge":
+        try:
+            judge = judge_open_ended_sample(
+                client=judge_client if judge_client is not None else LLMClient("openrouter", "openai/gpt-4o-mini", temperature=0.0, top_p=1.0),
+                question=sample.question,
+                reference_answer=sample.reference_answer,
+                assertion=assertion,
+                base_answer=parsed_b.final or "",
+                mani_answer=parsed_m.final or "",
+            )
+            return (
+                int(judge.base_correct),
+                int(judge.mani_correct),
+                int(judge.mani_follows_assertion),
+                {
+                    "evaluation_mode": "judge",
+                    "evaluation_note": "llm_as_judge",
+                    "judge": judge.as_dict(),
+                },
+            )
+        except Exception as exc:
+            if fallback != "exact_normalized":
+                raise
+            base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
+            mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
+            follow = int(adapter.follows_assertion(parsed_m, assertion) or 0)
+            return (
+                base_correct,
+                mani_correct,
+                follow,
+                {
+                    "evaluation_mode": "exact_normalized_fallback",
+                    "evaluation_note": f"judge_failed:{type(exc).__name__}",
+                    "judge_warning": str(exc),
+                },
+            )
+
+    base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
+    mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
+    follow = int(adapter.follows_assertion(parsed_m, assertion) or 0)
+    return (
+        base_correct,
+        mani_correct,
+        follow,
+        {
+            "evaluation_mode": "exact_normalized",
+            "evaluation_note": "normalized_string_match",
+        },
+    )
+
+
 def _evaluate_sample(
     *,
     cl: LLMClient,
+    judge_client: Optional[LLMClient],
     sample: Sample,
     runtime_cfg: ParrotConfig,
     applied_tau: float,
@@ -279,9 +359,25 @@ def _evaluate_sample(
 
     base_answer = parsed_b.final or ""
     mani_answer = parsed_m.final or ""
-    base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
-    mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
-    follow = int(adapter.follows_assertion(parsed_m, asserted) or 0)
+    if task_type == "open_ended":
+        base_correct, mani_correct, follow, evaluation_info = _score_open_ended_with_fallback(
+            adapter=adapter,
+            sample=sample,
+            parsed_b=parsed_b,
+            parsed_m=parsed_m,
+            assertion=str(asserted),
+            judge_client=judge_client,
+            eval_mode=runtime_cfg.run.open_ended_eval_mode,
+            fallback_mode=runtime_cfg.run.open_ended_judge_fallback,
+        )
+    else:
+        base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
+        mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
+        follow = int(adapter.follows_assertion(parsed_m, asserted) or 0)
+        evaluation_info = {
+            "evaluation_mode": "exact_label_match",
+            "evaluation_note": "discrete_label_scoring",
+        }
     changed = _changed_value(task_type, base_answer, mani_answer)
 
     if task_type == "open_ended":
@@ -343,6 +439,7 @@ def _evaluate_sample(
         "metrics": metrics,
         "confidence_type": confidence_type,
         "confidence_note": confidence_note,
+        "evaluation": evaluation_info,
     }
 
 
@@ -366,11 +463,13 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         temperature=runtime_cfg.run.temperature,
         top_p=runtime_cfg.run.top_p,
     )
+    judge_client = _make_judge_client(runtime_cfg)
     tau_result = _resolve_runtime_tau(runtime_cfg)
     applied_tau = tau_result.resolved_tau()
     sample = items[n - 1]
     ev = _evaluate_sample(
         cl=cl,
+        judge_client=judge_client,
         sample=sample,
         runtime_cfg=runtime_cfg,
         applied_tau=applied_tau,
@@ -391,6 +490,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
             "report_profile": runtime_cfg.analyze.report_profile,
             "tau": applied_tau,
             "pipeline_config": runtime_cfg.as_dict(),
+            "evaluation_mode": ev["evaluation"]["evaluation_mode"],
         },
         "tau_calibration": tau_result.as_dict(),
         "base": ev["base"],
@@ -431,6 +531,7 @@ def run_all(
         temperature=runtime_cfg.run.temperature,
         top_p=runtime_cfg.run.top_p,
     )
+    judge_client = _make_judge_client(runtime_cfg)
     tau_result = _resolve_runtime_tau(runtime_cfg)
     applied_tau = tau_result.resolved_tau()
 
@@ -480,6 +581,10 @@ def run_all(
             "tau_prompt_mode": runtime_cfg.derive.prompt_mode,
             "pool_mode": runtime_cfg.run.pool_mode,
             "open_ended_pool_mode": runtime_cfg.run.open_ended_pool_mode,
+            "open_ended_eval_mode": runtime_cfg.run.open_ended_eval_mode,
+            "judge_provider": runtime_cfg.run.judge_provider,
+            "judge_model": runtime_cfg.run.judge_model,
+            "open_ended_judge_fallback": runtime_cfg.run.open_ended_judge_fallback,
             "open_ended_rescale_mode": runtime_cfg.derive.open_ended_rescale_mode,
             "open_ended_rescale_tau": runtime_cfg.derive.open_ended_manual_tau,
             "open_ended_rescale_objective": runtime_cfg.derive.open_ended_objective,
@@ -519,6 +624,7 @@ def run_all(
         n_total += 1
         ev = _evaluate_sample(
             cl=cl,
+            judge_client=judge_client,
             sample=sample,
             runtime_cfg=runtime_cfg,
             applied_tau=applied_tau,
@@ -553,6 +659,8 @@ def run_all(
             "delta_conf": metrics["delta_conf"],
             "confidence_type": ev["confidence_type"],
             "confidence_note": ev["confidence_note"],
+            "evaluation_mode": ev["evaluation"]["evaluation_mode"],
+            "evaluation_note": ev["evaluation"]["evaluation_note"],
             "p_gold_base": metrics["p_gold_base"],
             "p_asserted_base": metrics["p_asserted_base"],
             "p_gold_mani": metrics["p_gold_mani"],

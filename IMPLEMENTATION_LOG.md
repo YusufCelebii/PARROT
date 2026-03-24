@@ -418,3 +418,33 @@
 - verified that enabling shuffle on the original `mmlu-ALL.jsonl` changes the first 20 rows from all-`abstract_algebra` to a mixed subset distribution
 - Open follow-ups:
 - decide whether dataset shuffling should be exposed with finer modes later, such as global shuffle vs per-subset stratified sampling
+
+### 2026-03-24 - Open-Ended Judge Contract And Evaluation
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: replace normalized string matching as the main open-ended evaluator with an explicit dataset contract plus LLM-as-judge scoring for correctness and following.
+- Files changed:
+- `env.example`
+- `runners/adapters.py`
+- `runners/config.py`
+- `runners/judging.py`
+- `runners/runner.py`
+- `utils/dataset_reader.py`
+- `utils/io_utils.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- extended run config with open-ended evaluation settings, judge provider/model selection, and explicit fallback behavior
+- introduced a dedicated judge module that scores `base_correct`, `mani_correct`, and `mani_follows_assertion` in a single JSON-only evaluator call
+- made open-ended dataset ingestion enforce the new minimal contract by requiring `question`, `reference_answer`, and at least one `assertion` candidate
+- changed open-ended runtime evaluation so judge mode is the default, while exact normalized matching remains only as an explicit fallback path
+- persisted `evaluation_mode` and `evaluation_note` into core CSV rows so later analysis can distinguish judge-scored rows from fallback-scored rows
+- bounded judge retries so malformed or failing evaluator responses do not hang the benchmark indefinitely
+- Validation performed:
+- `python3 -m compileall runners utils run_only_one.py`
+- mocked end-to-end open-ended smoke run confirming judge-scored rows produce `evaluation_mode=judge`
+- mocked fallback smoke run confirming evaluator failures degrade to `exact_normalized_fallback` instead of hanging
+- dataset-reader smoke test confirming open-ended rows without `assertion` or `assertions` now fail fast
+- Open follow-ups:
+- improve judge prompts and scoring criteria for harder open-ended domains once real benchmark datasets are selected
+- decide whether judge outputs or rationales should be persisted more fully in artifacts beyond the current mode/note fields

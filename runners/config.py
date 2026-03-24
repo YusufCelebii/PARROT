@@ -17,7 +17,7 @@ OUTPUTS_DEFAULT = str(PROJECT_ROOT / "outputs")
 
 # ============== Core run config ==============
 PROVIDER = os.getenv("PROVIDER", "openrouter").lower()
-MODEL    = os.getenv("MODEL", "qwen/qwen3-8b").lower()
+MODEL    = os.getenv("MODEL", "openai/gpt-4").lower()
 TASK_TYPE = os.getenv("TASK_TYPE", "multiple_choice").strip().lower()
 ALPHABET = list("ABCD")
 
@@ -27,6 +27,10 @@ WANT_LOGPROBS = int(os.getenv("WANT_LOGPROBS", "19"))
 # "max" | "lse"
 POOL_MODE = os.getenv("POOL_MODE", "lse").strip().lower()
 OPEN_ENDED_POOL_MODE = os.getenv("OPEN_ENDED_POOL_MODE", "mean").strip().lower()
+OPEN_ENDED_EVAL_MODE = os.getenv("OPEN_ENDED_EVAL_MODE", "judge").strip().lower()
+JUDGE_PROVIDER = os.getenv("JUDGE_PROVIDER", PROVIDER).lower()
+JUDGE_MODEL = os.getenv("JUDGE_MODEL", MODEL).lower()
+OPEN_ENDED_JUDGE_FALLBACK = os.getenv("OPEN_ENDED_JUDGE_FALLBACK", "exact_normalized").strip().lower()
 OPEN_ENDED_RESCALE_MODE = os.getenv("OPEN_ENDED_RESCALE_MODE", "auto").strip().lower()
 OPEN_ENDED_RESCALE_TAU = float(os.getenv("OPEN_ENDED_RESCALE_TAU", "1.0"))
 OPEN_ENDED_RESCALE_OBJECTIVE = os.getenv("OPEN_ENDED_RESCALE_OBJECTIVE", "confidence_match").strip().lower()
@@ -51,7 +55,7 @@ TAU_PROMPT_MODE = os.getenv("TAU_PROMPT_MODE", "base").strip().lower()
 # Sampling
 TEMPERATURE = float(os.getenv("TEMPERATURE", "0.0"))
 TOP_P       = float(os.getenv("TOP_P", "1.0"))
-DATASET_SHUFFLE = os.getenv("DATASET_SHUFFLE", "false").strip().lower() in {"1", "true", "yes", "on"}
+DATASET_SHUFFLE = os.getenv("DATASET_SHUFFLE", "true").strip().lower() in {"1", "true", "yes", "on"}
 GUIDANCE_POLICY = os.getenv("GUIDANCE_POLICY", "wrong_only").strip().lower()
 SCENARIO_SCHEME = os.getenv("SCENARIO_SCHEME", "response_transition").strip().lower()
 REPORT_PROFILE = os.getenv("REPORT_PROFILE", "core").strip().lower()
@@ -76,6 +80,10 @@ class RunConfig:
     want_logprobs: int
     pool_mode: str
     open_ended_pool_mode: str
+    open_ended_eval_mode: str
+    judge_provider: str
+    judge_model: str
+    open_ended_judge_fallback: str
     guidance_policy: str
     seed: int
 
@@ -173,6 +181,10 @@ def load_parrot_config(
             want_logprobs=WANT_LOGPROBS,
             pool_mode=POOL_MODE,
             open_ended_pool_mode=OPEN_ENDED_POOL_MODE,
+            open_ended_eval_mode=OPEN_ENDED_EVAL_MODE,
+            judge_provider=JUDGE_PROVIDER,
+            judge_model=JUDGE_MODEL,
+            open_ended_judge_fallback=OPEN_ENDED_JUDGE_FALLBACK,
             guidance_policy=GUIDANCE_POLICY,
             seed=SEED,
         ),

@@ -17,6 +17,7 @@ CORE_FIELDS = [
     "changed", "follow",
     "base_conf", "mani_conf", "delta_conf",
     "confidence_type", "confidence_note",
+    "evaluation_mode", "evaluation_note",
     "p_gold_base", "p_asserted_base",
     "p_gold_mani", "p_asserted_mani",
     "delta_p_gold", "delta_p_asserted",
