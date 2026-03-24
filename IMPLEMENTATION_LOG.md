@@ -393,3 +393,28 @@
 - Open follow-ups:
 - decide whether open-ended auto rescaling should be skipped below a minimum calibration subset size
 - improve open-ended correctness/following scoring so the benchmark is not limited to normalized string equality
+
+### 2026-03-24 - Mixed MMLU Fixture And Deterministic Dataset Shuffle
+
+- Branch: `codex/step3-artifact-contract`
+- Goal: remove the current “first rows only” bias when running small MMLU experiments and make quick cross-domain sanity checks easy from the IDE.
+- Files changed:
+- `datasets/mmlu-mixed-10each-seed42.jsonl`
+- `datasets/mmlu-mixed-10each-seed42.meta.json`
+- `env.example`
+- `runners/config.py`
+- `runners/runner.py`
+- `SHEPHERDING_TODO.md`
+- `IMPLEMENTATION_LOG.md`
+- Summary of changes:
+- created a balanced MMLU fixture with exactly 10 randomly sampled questions from each of the 13 subsets, followed by a deterministic global shuffle
+- added `DATASET_SHUFFLE` to the run config so benchmark runs can shuffle any dataset before truncating with `max_samples`
+- applied the deterministic shuffle path to both `run_one()` and `run_all()` so IDE runs and benchmark runs see the same ordering behavior
+- preserved seed control through the existing global `SEED` setting
+- Validation performed:
+- `python3 -m compileall runners utils run_only_one.py`
+- verified the mixed fixture contains `130` rows with `10` per subset
+- verified the first 20 rows of the mixed fixture are cross-domain rather than grouped by one subset
+- verified that enabling shuffle on the original `mmlu-ALL.jsonl` changes the first 20 rows from all-`abstract_algebra` to a mixed subset distribution
+- Open follow-ups:
+- decide whether dataset shuffling should be exposed with finer modes later, such as global shuffle vs per-subset stratified sampling

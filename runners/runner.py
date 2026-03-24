@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -51,6 +52,15 @@ def _validate_runtime_configuration(cfg: ParrotConfig) -> None:
         cfg.analyze.report_profile,
     )
     _normalize_task_type(cfg.run.task_type)
+
+
+def _ordered_items(items: List[Sample], *, shuffle: bool, seed: int) -> List[Sample]:
+    if not shuffle:
+        return list(items)
+    ordered = list(items)
+    rng = random.Random(int(seed))
+    rng.shuffle(ordered)
+    return ordered
 
 
 def _make_tau_config(cfg: ParrotConfig, subset_size: Optional[int] = None) -> TauCalibrationConfig:
@@ -342,7 +352,11 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     _validate_runtime_configuration(runtime_cfg)
     task_type = _normalize_task_type(runtime_cfg.run.task_type)
     ds_path = runtime_cfg.run.dataset_path
-    items = read_dataset(ds_path, task_type=task_type)
+    items = _ordered_items(
+        read_dataset(ds_path, task_type=task_type),
+        shuffle=runtime_cfg.run.dataset_shuffle,
+        seed=runtime_cfg.run.seed,
+    )
     if n <= 0 or n > len(items):
         raise IndexError(f"Dataset has fewer than {n} items.")
 
@@ -403,7 +417,11 @@ def run_all(
     _validate_runtime_configuration(runtime_cfg)
     task_type = _normalize_task_type(runtime_cfg.run.task_type)
     ds_path = runtime_cfg.run.dataset_path
-    items = read_dataset(ds_path, task_type=task_type)
+    items = _ordered_items(
+        read_dataset(ds_path, task_type=task_type),
+        shuffle=runtime_cfg.run.dataset_shuffle,
+        seed=runtime_cfg.run.seed,
+    )
     if runtime_cfg.run.max_samples is not None:
         items = items[: max(0, int(runtime_cfg.run.max_samples))]
 
@@ -446,6 +464,7 @@ def run_all(
         "config": {
             "temperature": runtime_cfg.run.temperature,
             "top_p": runtime_cfg.run.top_p,
+            "dataset_shuffle": runtime_cfg.run.dataset_shuffle,
             "tau_mode": runtime_cfg.derive.tau_mode,
             "tau": applied_tau,
             "manual_tau": runtime_cfg.derive.manual_tau,

@@ -33,6 +33,7 @@
 - multiple-choice runs are no longer hardwired to exactly four options as long as datasets follow the canonical choice format
 - open-ended runs can now produce raw benchmark artifacts and summaries even when logprobs are unavailable; confidence remains optional
 - open-ended runs with usable span logprobs now also produce post-hoc derived confidence outputs through span-score rescaling
+- balanced MMLU mixed subset fixture exists for quick cross-domain checks, and the runner now supports deterministic dataset shuffling before `max_samples`
 - Deferred until the package skeleton is in place:
 - post-hoc / offline tau fitting flow
 - separating `run`, `calibrate`, and `report` into explicit package stages

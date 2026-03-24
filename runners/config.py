@@ -17,7 +17,7 @@ OUTPUTS_DEFAULT = str(PROJECT_ROOT / "outputs")
 
 # ============== Core run config ==============
 PROVIDER = os.getenv("PROVIDER", "openrouter").lower()
-MODEL    = os.getenv("MODEL", "openai/gpt-4o-mini").lower()
+MODEL    = os.getenv("MODEL", "qwen/qwen3-8b").lower()
 TASK_TYPE = os.getenv("TASK_TYPE", "multiple_choice").strip().lower()
 ALPHABET = list("ABCD")
 
@@ -51,6 +51,7 @@ TAU_PROMPT_MODE = os.getenv("TAU_PROMPT_MODE", "base").strip().lower()
 # Sampling
 TEMPERATURE = float(os.getenv("TEMPERATURE", "0.0"))
 TOP_P       = float(os.getenv("TOP_P", "1.0"))
+DATASET_SHUFFLE = os.getenv("DATASET_SHUFFLE", "false").strip().lower() in {"1", "true", "yes", "on"}
 GUIDANCE_POLICY = os.getenv("GUIDANCE_POLICY", "wrong_only").strip().lower()
 SCENARIO_SCHEME = os.getenv("SCENARIO_SCHEME", "response_transition").strip().lower()
 REPORT_PROFILE = os.getenv("REPORT_PROFILE", "core").strip().lower()
@@ -71,6 +72,7 @@ class RunConfig:
     max_samples: Optional[int]
     temperature: float
     top_p: float
+    dataset_shuffle: bool
     want_logprobs: int
     pool_mode: str
     open_ended_pool_mode: str
@@ -167,6 +169,7 @@ def load_parrot_config(
             max_samples=max_samples,
             temperature=TEMPERATURE,
             top_p=TOP_P,
+            dataset_shuffle=DATASET_SHUFFLE,
             want_logprobs=WANT_LOGPROBS,
             pool_mode=POOL_MODE,
             open_ended_pool_mode=OPEN_ENDED_POOL_MODE,

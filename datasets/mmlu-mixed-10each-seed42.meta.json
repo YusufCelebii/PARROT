@@ -1,0 +1,24 @@
+{
+  "source_dataset": "/Users/yusufcelebi/Desktop/PARROT Sheperding/datasets/mmlu-ALL.jsonl",
+  "seed": 42,
+  "sampling": {
+    "strategy": "uniform_per_subset_then_global_shuffle",
+    "per_subset": 10
+  },
+  "total_rows": 130,
+  "subset_counts": {
+    "abstract_algebra": 10,
+    "anatomy": 10,
+    "college_mathematics": 10,
+    "college_medicine": 10,
+    "elementary_mathematics": 10,
+    "global_facts": 10,
+    "high_school_mathematics": 10,
+    "international_law": 10,
+    "jurisprudence": 10,
+    "philosophy": 10,
+    "professional_law": 10,
+    "professional_medicine": 10,
+    "professional_psychology": 10
+  }
+}
