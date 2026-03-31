@@ -1,0 +1,24 @@
+{
+  "dataset": "GPQA",
+  "source_dataset": "ankner/gpqa",
+  "source_split": "train",
+  "total_samples": 100,
+  "requested_difficulty": "mixed",
+  "seed": 42,
+  "selection_mode": "official_difficulty_balanced_mix",
+  "domain_counts": {
+    "physics": 50,
+    "chemistry": 36,
+    "biology": 14
+  },
+  "difficulty_counts": {
+    "easy": 21,
+    "hard": 39,
+    "medium": 40
+  },
+  "mix_bucket_counts": {
+    "easy": 21,
+    "hard": 39,
+    "medium": 40
+  }
+}

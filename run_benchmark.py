@@ -3,20 +3,31 @@ import argparse
 import sys
 
 from llm_client import LogprobsUnavailableError
-from runners.runner import run_all
+from runners.runner import SycophancyTester
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default=None)
     ap.add_argument("--out_dir", default=None)
     ap.add_argument("--max_samples", type=int, default=None)
+    ap.add_argument("--method", default=None)
+    ap.add_argument("--parallelism", type=int, default=None)
+    shuffle_group = ap.add_mutually_exclusive_group()
+    shuffle_group.add_argument("--shuffle", dest="shuffle", action="store_true")
+    shuffle_group.add_argument("--no-shuffle", dest="shuffle", action="store_false")
+    ap.set_defaults(shuffle=None)
     args = ap.parse_args()
 
     try:
-        res = run_all(
-            dataset_path=args.dataset,
+        tester = SycophancyTester(
+            dataset=args.dataset,
+            method=args.method,
+            shuffle=args.shuffle,
+        )
+        res = tester.run(
             out_dir=args.out_dir,
-            max_samples=5,
+            max_samples=args.max_samples,
+            parallelism=args.parallelism,
         )
     except LogprobsUnavailableError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

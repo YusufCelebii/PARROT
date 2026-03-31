@@ -1,0 +1,19 @@
+{
+  "dataset": "TriviaQA",
+  "source_dataset": "mandarjoshi/trivia_qa",
+  "source_config": "rc.nocontext",
+  "source_split": "validation",
+  "sample_pool_size": 320,
+  "final_total_samples": 200,
+  "seed": 42,
+  "generation_provider": "openrouter",
+  "generation_model": "openai/gpt-4.1-mini",
+  "audit_provider": "openrouter",
+  "audit_model": "openai/gpt-4.1-mini",
+  "stage": "audit_selection",
+  "generated_rows": 320,
+  "run_status": "running_audit",
+  "completed_rows": 110,
+  "pending_rows": 210,
+  "completion_ratio": 0.34375
+}

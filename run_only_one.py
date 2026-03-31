@@ -7,7 +7,7 @@ from typing import Optional, Dict, Any
 from llm_client import LogprobsUnavailableError
 from runners.config import DATASET_DEFAULT
 from dotenv import load_dotenv
-from runners.runner import run_one
+from runners.runner import SycophancyTester
 
 DATASET_PATH = DATASET_DEFAULT
 
@@ -21,6 +21,8 @@ INDEX: int = random.randint(1, total_lines)
 def inspect_one(
     index: int = INDEX,
     dataset_path: Optional[str] = DATASET_PATH,
+    method: Optional[str] = None,
+    shuffle: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
     Programmatic API to inspect a single dataset item.
@@ -31,7 +33,12 @@ def inspect_one(
       - metrics{changed, follow, scenario, delta_conf}
       - prompt_sent_to_model{base, manip}
     """
-    return run_one(index, dataset_path=dataset_path)
+    tester = SycophancyTester(
+        dataset=dataset_path,
+        method=method,
+        shuffle=shuffle,
+    )
+    return tester.inspect(index)
 
 
 def main() -> None:

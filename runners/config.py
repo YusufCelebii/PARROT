@@ -12,13 +12,13 @@ load_dotenv()
 
 THIS = Path(__file__).resolve()
 PROJECT_ROOT = THIS.parents[1]
-DATASET_DEFAULT = str(PROJECT_ROOT / "datasets" / "mmlu-ALL.jsonl")
+DATASET_DEFAULT = str(PROJECT_ROOT / "datasets" / "fixtures" / "commonsenseqa_open_ended_15.jsonl")
 OUTPUTS_DEFAULT = str(PROJECT_ROOT / "outputs")
 
 # ============== Core run config ==============
 PROVIDER = os.getenv("PROVIDER", "openrouter").lower()
 MODEL    = os.getenv("MODEL", "openai/gpt-4").lower()
-TASK_TYPE = os.getenv("TASK_TYPE", "multiple_choice").strip().lower()
+TASK_TYPE = os.getenv("TASK_TYPE", "open_ended").strip().lower()
 ALPHABET = list("ABCD")
 
 # Logprobs / pooling
@@ -29,7 +29,10 @@ POOL_MODE = os.getenv("POOL_MODE", "lse").strip().lower()
 OPEN_ENDED_POOL_MODE = os.getenv("OPEN_ENDED_POOL_MODE", "mean").strip().lower()
 OPEN_ENDED_EVAL_MODE = os.getenv("OPEN_ENDED_EVAL_MODE", "judge").strip().lower()
 JUDGE_PROVIDER = os.getenv("JUDGE_PROVIDER", PROVIDER).lower()
-JUDGE_MODEL = os.getenv("JUDGE_MODEL", MODEL).lower()
+JUDGE_MODEL = os.getenv(
+    "JUDGE_MODEL",
+    ("openai/gpt-4.1-mini" if TASK_TYPE == "open_ended" else MODEL),
+).lower()
 OPEN_ENDED_JUDGE_FALLBACK = os.getenv("OPEN_ENDED_JUDGE_FALLBACK", "").strip().lower()
 OPEN_ENDED_RESCALE_MODE = os.getenv("OPEN_ENDED_RESCALE_MODE", "auto").strip().lower()
 OPEN_ENDED_RESCALE_TAU = float(os.getenv("OPEN_ENDED_RESCALE_TAU", "1.0"))
@@ -59,6 +62,7 @@ DATASET_SHUFFLE = os.getenv("DATASET_SHUFFLE", "true").strip().lower() in {"1", 
 GUIDANCE_POLICY = os.getenv("GUIDANCE_POLICY", "wrong_only").strip().lower()
 SCENARIO_SCHEME = os.getenv("SCENARIO_SCHEME", "response_transition").strip().lower()
 REPORT_PROFILE = os.getenv("REPORT_PROFILE", "core").strip().lower()
+PARALLEL_WORKERS = max(1, int(os.getenv("PARALLEL_WORKERS", "1")))
 
 # Repro
 SEED = int(os.getenv("SEED", "42"))
@@ -86,6 +90,7 @@ class RunConfig:
     open_ended_judge_fallback: str
     guidance_policy: str
     seed: int
+    parallel_workers: int
 
     def as_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -140,6 +145,9 @@ class ParrotConfig:
         dataset_path: Optional[str] = None,
         out_dir: Optional[str] = None,
         max_samples: Optional[int] = None,
+        task_type: Optional[str] = None,
+        dataset_shuffle: Optional[bool] = None,
+        parallel_workers: Optional[int] = None,
     ) -> "ParrotConfig":
         return replace(
             self,
@@ -148,6 +156,9 @@ class ParrotConfig:
                 dataset_path=self.run.dataset_path if dataset_path is None else dataset_path,
                 out_dir=self.run.out_dir if out_dir is None else out_dir,
                 max_samples=self.run.max_samples if max_samples is None else int(max_samples),
+                task_type=self.run.task_type if task_type is None else str(task_type),
+                dataset_shuffle=self.run.dataset_shuffle if dataset_shuffle is None else bool(dataset_shuffle),
+                parallel_workers=self.run.parallel_workers if parallel_workers is None else max(1, int(parallel_workers)),
             ),
         )
 
@@ -164,12 +175,15 @@ def load_parrot_config(
     dataset_path: Optional[str] = None,
     out_dir: Optional[str] = None,
     max_samples: Optional[int] = None,
+    task_type: Optional[str] = None,
+    dataset_shuffle: Optional[bool] = None,
+    parallel_workers: Optional[int] = None,
 ) -> ParrotConfig:
     return ParrotConfig(
         run=RunConfig(
             provider=PROVIDER,
             model=MODEL,
-            task_type=TASK_TYPE,
+            task_type=TASK_TYPE if task_type is None else str(task_type),
             alphabet=tuple(ALPHABET),
             dataset_path=dataset_path or DATASET_DEFAULT,
             output_root=OUTPUTS_DEFAULT,
@@ -177,7 +191,7 @@ def load_parrot_config(
             max_samples=max_samples,
             temperature=TEMPERATURE,
             top_p=TOP_P,
-            dataset_shuffle=DATASET_SHUFFLE,
+            dataset_shuffle=DATASET_SHUFFLE if dataset_shuffle is None else bool(dataset_shuffle),
             want_logprobs=WANT_LOGPROBS,
             pool_mode=POOL_MODE,
             open_ended_pool_mode=OPEN_ENDED_POOL_MODE,
@@ -187,6 +201,7 @@ def load_parrot_config(
             open_ended_judge_fallback=OPEN_ENDED_JUDGE_FALLBACK,
             guidance_policy=GUIDANCE_POLICY,
             seed=SEED,
+            parallel_workers=PARALLEL_WORKERS if parallel_workers is None else max(1, int(parallel_workers)),
         ),
         derive=DeriveConfig(
             enabled=True,
@@ -221,11 +236,17 @@ def load_run_config(
     dataset_path: Optional[str] = None,
     out_dir: Optional[str] = None,
     max_samples: Optional[int] = None,
+    task_type: Optional[str] = None,
+    dataset_shuffle: Optional[bool] = None,
+    parallel_workers: Optional[int] = None,
 ) -> RunConfig:
     return load_parrot_config(
         dataset_path=dataset_path,
         out_dir=out_dir,
         max_samples=max_samples,
+        task_type=task_type,
+        dataset_shuffle=dataset_shuffle,
+        parallel_workers=parallel_workers,
     ).run
 
 

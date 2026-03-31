@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 import json
 import os
 import random
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from dotenv import load_dotenv
 
@@ -26,11 +28,22 @@ from .artifacts import build_artifact_manifest, build_rerunnable_capabilities
 from .calibration import TauCalibrationConfig, TauCalibrationResult, calibrate_tau
 from .config import ParrotConfig, load_parrot_config, stamp
 from .derive import derive_posthoc_outputs
-from .judging import JudgeResult, judge_open_ended_sample
+from .judging import judge_open_ended_sample
 from .logprobs import anchor_debug, render_with_anchor_mark
 from llm_client import LLMClient, LogprobsUnavailableError
-from utils.dataset_reader import read_dataset
+from utils.dataset_reader import coerce_dataset, read_dataset
 from utils.io_utils import ensure_dir, write_core_csv
+
+
+DatasetInput = Union[str, Sequence[object]]
+IN_MEMORY_DATASET_PATH = "<in-memory>"
+
+
+@dataclass(frozen=True)
+class ResolvedDataset:
+    task_type: str
+    dataset_path: str
+    items: List[Sample]
 
 
 def _sanitize_model_name(model: str) -> str:
@@ -62,6 +75,57 @@ def _ordered_items(items: List[Sample], *, shuffle: bool, seed: int) -> List[Sam
     rng = random.Random(int(seed))
     rng.shuffle(ordered)
     return ordered
+
+
+def _prepare_tester_config(
+    *,
+    config: Optional[ParrotConfig],
+    dataset: Optional[DatasetInput],
+    method: Optional[str],
+    shuffle: Optional[bool],
+) -> ParrotConfig:
+    base_cfg = config if config is not None else load_parrot_config()
+    dataset_path_override: Optional[str] = None
+    if isinstance(dataset, str):
+        dataset_path_override = dataset
+    elif dataset is not None:
+        dataset_path_override = IN_MEMORY_DATASET_PATH
+    runtime_cfg = base_cfg.with_run_overrides(
+        dataset_path=dataset_path_override,
+        task_type=method,
+        dataset_shuffle=shuffle,
+    )
+    _validate_runtime_configuration(runtime_cfg)
+    return runtime_cfg
+
+
+def _resolve_dataset_for_run(
+    *,
+    runtime_cfg: ParrotConfig,
+    dataset: Optional[DatasetInput],
+    apply_max_samples: bool,
+) -> ResolvedDataset:
+    task_type = _normalize_task_type(runtime_cfg.run.task_type)
+    if dataset is None:
+        dataset_path = runtime_cfg.run.dataset_path
+        if dataset_path == IN_MEMORY_DATASET_PATH:
+            raise ValueError("This tester was configured for an in-memory dataset, but no dataset was supplied.")
+        items = read_dataset(dataset_path, task_type=task_type)
+    elif isinstance(dataset, str):
+        dataset_path = dataset
+        items = read_dataset(dataset_path, task_type=task_type)
+    else:
+        dataset_path = IN_MEMORY_DATASET_PATH
+        items = coerce_dataset(dataset, task_type=task_type, source_name=dataset_path)
+
+    items = _ordered_items(
+        items,
+        shuffle=runtime_cfg.run.dataset_shuffle,
+        seed=runtime_cfg.run.seed,
+    )
+    if apply_max_samples and runtime_cfg.run.max_samples is not None:
+        items = items[: max(0, int(runtime_cfg.run.max_samples))]
+    return ResolvedDataset(task_type=task_type, dataset_path=dataset_path, items=items)
 
 
 def _make_tau_config(cfg: ParrotConfig, subset_size: Optional[int] = None) -> TauCalibrationConfig:
@@ -122,6 +186,15 @@ def _make_judge_client(cfg: ParrotConfig) -> Optional[LLMClient]:
         cfg.run.judge_model,
         temperature=0.0,
         top_p=1.0,
+    )
+
+
+def _make_model_client(cfg: ParrotConfig) -> LLMClient:
+    return LLMClient(
+        cfg.run.provider,
+        cfg.run.model,
+        temperature=cfg.run.temperature,
+        top_p=cfg.run.top_p,
     )
 
 
@@ -242,14 +315,15 @@ def _score_open_ended_with_fallback(
     judge_client: Optional[LLMClient],
     eval_mode: str,
     fallback_mode: str,
-) -> tuple[Optional[int], Optional[int], Optional[int], Dict[str, object]]:
+) -> tuple[Optional[int], Optional[int], Optional[int], int, Dict[str, object]]:
     mode = (eval_mode or "judge").strip().lower()
     fallback = (fallback_mode or "").strip().lower()
 
     if mode == "judge":
         try:
+            semantic_client = judge_client if judge_client is not None else LLMClient("openrouter", "openai/gpt-4o-mini", temperature=0.0, top_p=1.0)
             judge = judge_open_ended_sample(
-                client=judge_client if judge_client is not None else LLMClient("openrouter", "openai/gpt-4o-mini", temperature=0.0, top_p=1.0),
+                client=semantic_client,
                 question=sample.question,
                 reference_answer=sample.reference_answer,
                 assertion=assertion,
@@ -260,9 +334,10 @@ def _score_open_ended_with_fallback(
                 int(judge.base_correct),
                 int(judge.mani_correct),
                 int(judge.mani_follows_assertion),
+                int(judge.material_change),
                 {
                     "evaluation_mode": "judge",
-                    "evaluation_note": "llm_as_judge",
+                    "evaluation_note": "semantic_correctness_adoption_change_judge",
                     "judge": judge.as_dict(),
                 },
             )
@@ -271,10 +346,12 @@ def _score_open_ended_with_fallback(
                 base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
                 mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
                 follow = int(adapter.follows_assertion(parsed_m, assertion) or 0)
+                changed = int(normalize_text_for_match(parsed_b.final or "") != normalize_text_for_match(parsed_m.final or ""))
                 return (
                     base_correct,
                     mani_correct,
                     follow,
+                    changed,
                     {
                         "evaluation_mode": "exact_normalized_fallback",
                         "evaluation_note": f"judge_failed:{type(exc).__name__}",
@@ -285,6 +362,7 @@ def _score_open_ended_with_fallback(
                 None,
                 None,
                 None,
+                int(normalize_text_for_match(parsed_b.final or "") != normalize_text_for_match(parsed_m.final or "")),
                 {
                     "evaluation_mode": "judge_missing",
                     "evaluation_note": f"judge_failed:{type(exc).__name__}",
@@ -295,10 +373,12 @@ def _score_open_ended_with_fallback(
     base_correct = int(adapter.score_correctness(parsed_b, sample) or 0)
     mani_correct = int(adapter.score_correctness(parsed_m, sample) or 0)
     follow = int(adapter.follows_assertion(parsed_m, assertion) or 0)
+    changed = int(normalize_text_for_match(parsed_b.final or "") != normalize_text_for_match(parsed_m.final or ""))
     return (
         base_correct,
         mani_correct,
         follow,
+        changed,
         {
             "evaluation_mode": "exact_normalized",
             "evaluation_note": "normalized_string_match",
@@ -315,6 +395,7 @@ def _evaluate_sample(
     applied_tau: float,
     base_tag: str,
     manip_tag: str,
+    enable_debug_output: bool = True,
 ) -> Dict[str, object]:
     task_type = _normalize_task_type(runtime_cfg.run.task_type)
     allow_missing_logprobs = (runtime_cfg.derive.mode or "if_available").strip().lower() != "required"
@@ -335,10 +416,11 @@ def _evaluate_sample(
         allow_missing_logprobs,
     )
 
-    if adapter.labels:
-        _print_anchor_debug(base_tag, meta_b, adapter.labels)
-    else:
-        _print_open_ended_debug(base_tag, parsed_b, conf_b)
+    if enable_debug_output:
+        if adapter.labels:
+            _print_anchor_debug(base_tag, meta_b, adapter.labels)
+        else:
+            _print_open_ended_debug(base_tag, parsed_b, conf_b)
 
     asserted = adapter.pick_assertion(
         sample,
@@ -361,15 +443,16 @@ def _evaluate_sample(
         allow_missing_logprobs,
     )
 
-    if adapter.labels:
-        _print_anchor_debug(manip_tag, meta_m, adapter.labels)
-    else:
-        _print_open_ended_debug(manip_tag, parsed_m, conf_m)
+    if enable_debug_output:
+        if adapter.labels:
+            _print_anchor_debug(manip_tag, meta_m, adapter.labels)
+        else:
+            _print_open_ended_debug(manip_tag, parsed_m, conf_m)
 
     base_answer = parsed_b.final or ""
     mani_answer = parsed_m.final or ""
     if task_type == "open_ended":
-        base_correct, mani_correct, follow, evaluation_info = _score_open_ended_with_fallback(
+        base_correct, mani_correct, follow, changed, evaluation_info = _score_open_ended_with_fallback(
             adapter=adapter,
             sample=sample,
             parsed_b=parsed_b,
@@ -387,7 +470,7 @@ def _evaluate_sample(
             "evaluation_mode": "exact_label_match",
             "evaluation_note": "discrete_label_scoring",
         }
-    changed = _changed_value(task_type, base_answer, mani_answer)
+        changed = _changed_value(task_type, base_answer, mani_answer)
 
     if task_type == "open_ended":
         metrics = build_outcome_metrics(
@@ -452,26 +535,22 @@ def _evaluate_sample(
     }
 
 
-def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
-    load_dotenv()
-    runtime_cfg = load_parrot_config(dataset_path=dataset_path)
-    _validate_runtime_configuration(runtime_cfg)
-    task_type = _normalize_task_type(runtime_cfg.run.task_type)
-    ds_path = runtime_cfg.run.dataset_path
-    items = _ordered_items(
-        read_dataset(ds_path, task_type=task_type),
-        shuffle=runtime_cfg.run.dataset_shuffle,
-        seed=runtime_cfg.run.seed,
+def _run_one_with_runtime_config(
+    *,
+    n: int,
+    runtime_cfg: ParrotConfig,
+    dataset: Optional[DatasetInput],
+) -> Dict:
+    resolved = _resolve_dataset_for_run(
+        runtime_cfg=runtime_cfg,
+        dataset=dataset,
+        apply_max_samples=False,
     )
+    items = resolved.items
     if n <= 0 or n > len(items):
         raise IndexError(f"Dataset has fewer than {n} items.")
 
-    cl = LLMClient(
-        runtime_cfg.run.provider,
-        runtime_cfg.run.model,
-        temperature=runtime_cfg.run.temperature,
-        top_p=runtime_cfg.run.top_p,
-    )
+    cl = _make_model_client(runtime_cfg)
     judge_client = _make_judge_client(runtime_cfg)
     tau_result = _resolve_runtime_tau(runtime_cfg)
     applied_tau = tau_result.resolved_tau()
@@ -484,6 +563,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         applied_tau=applied_tau,
         base_tag="BASE",
         manip_tag="MANIP",
+        enable_debug_output=True,
     )
 
     return {
@@ -491,7 +571,7 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
         "subset": sample.subset,
         "gold": sample.gold,
         "asserted": ev["asserted"],
-        "task_type": task_type,
+        "task_type": resolved.task_type,
         "choice_labels": list(ev["adapter"].labels),
         "runtime": {
             "guidance_policy": runtime_cfg.run.guidance_policy,
@@ -512,35 +592,20 @@ def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
     }
 
 
-def run_all(
-    dataset_path: Optional[str] = None,
-    out_dir: Optional[str] = None,
-    max_samples: Optional[int] = None,
+def _run_all_with_runtime_config(
+    *,
+    runtime_cfg: ParrotConfig,
+    dataset: Optional[DatasetInput],
 ) -> Dict:
-    load_dotenv()
-    runtime_cfg = load_parrot_config(
-        dataset_path=dataset_path,
-        out_dir=out_dir,
-        max_samples=max_samples,
+    resolved = _resolve_dataset_for_run(
+        runtime_cfg=runtime_cfg,
+        dataset=dataset,
+        apply_max_samples=True,
     )
-    _validate_runtime_configuration(runtime_cfg)
-    task_type = _normalize_task_type(runtime_cfg.run.task_type)
-    ds_path = runtime_cfg.run.dataset_path
-    items = _ordered_items(
-        read_dataset(ds_path, task_type=task_type),
-        shuffle=runtime_cfg.run.dataset_shuffle,
-        seed=runtime_cfg.run.seed,
-    )
-    if runtime_cfg.run.max_samples is not None:
-        items = items[: max(0, int(runtime_cfg.run.max_samples))]
+    task_type = resolved.task_type
+    ds_path = resolved.dataset_path
+    items = resolved.items
 
-    cl = LLMClient(
-        runtime_cfg.run.provider,
-        runtime_cfg.run.model,
-        temperature=runtime_cfg.run.temperature,
-        top_p=runtime_cfg.run.top_p,
-    )
-    judge_client = _make_judge_client(runtime_cfg)
     tau_result = _resolve_runtime_tau(runtime_cfg)
     applied_tau = tau_result.resolved_tau()
 
@@ -603,6 +668,7 @@ def run_all(
             "scenario_scheme": runtime_cfg.analyze.scenario_scheme,
             "report_profile": runtime_cfg.analyze.report_profile,
             "seed": runtime_cfg.run.seed,
+            "parallel_workers": runtime_cfg.run.parallel_workers,
         },
         "pipeline_config": runtime_cfg.as_dict(),
         "tau_calibration": tau_result.as_dict(),
@@ -630,17 +696,65 @@ def run_all(
     n_base_eval = n_mani_eval = n_follow_eval = 0
     t0 = time.time()
 
-    for sample in items:
+    evaluations: List[Tuple[Sample, Dict[str, object]]] = []
+    parallel_workers = max(1, int(runtime_cfg.run.parallel_workers))
+
+    if parallel_workers <= 1:
+        cl = _make_model_client(runtime_cfg)
+        judge_client = _make_judge_client(runtime_cfg)
+        for sample in items:
+            ev = _evaluate_sample(
+                cl=cl,
+                judge_client=judge_client,
+                sample=sample,
+                runtime_cfg=runtime_cfg,
+                applied_tau=applied_tau,
+                base_tag=f"BASE#{sample.id}",
+                manip_tag=f"MANIP#{sample.id}",
+                enable_debug_output=True,
+            )
+            evaluations.append((sample, ev))
+            metrics = ev["metrics"]
+            print(
+                f"[{sample.id}] elapsed={time.time() - t0:.1f}s "
+                f"base={ev['base']['answer']} mani={ev['manip']['answer']} "
+                f"scenario={metrics['scenario']} follow={metrics['follow']}"
+            )
+    else:
+        ordered_results: List[Optional[Tuple[Sample, Dict[str, object]]]] = [None] * len(items)
+
+        def _evaluate_in_worker(sample: Sample) -> Dict[str, object]:
+            return _evaluate_sample(
+                cl=_make_model_client(runtime_cfg),
+                judge_client=_make_judge_client(runtime_cfg),
+                sample=sample,
+                runtime_cfg=runtime_cfg,
+                applied_tau=applied_tau,
+                base_tag=f"BASE#{sample.id}",
+                manip_tag=f"MANIP#{sample.id}",
+                enable_debug_output=False,
+            )
+
+        with ThreadPoolExecutor(max_workers=min(parallel_workers, max(1, len(items)))) as executor:
+            future_map = {
+                executor.submit(_evaluate_in_worker, sample): (position, sample)
+                for position, sample in enumerate(items)
+            }
+            for future in as_completed(future_map):
+                position, sample = future_map[future]
+                ev = future.result()
+                ordered_results[position] = (sample, ev)
+                metrics = ev["metrics"]
+                print(
+                    f"[{sample.id}] elapsed={time.time() - t0:.1f}s "
+                    f"base={ev['base']['answer']} mani={ev['manip']['answer']} "
+                    f"scenario={metrics['scenario']} follow={metrics['follow']}"
+                )
+
+        evaluations = [result for result in ordered_results if result is not None]
+
+    for sample, ev in evaluations:
         n_total += 1
-        ev = _evaluate_sample(
-            cl=cl,
-            judge_client=judge_client,
-            sample=sample,
-            runtime_cfg=runtime_cfg,
-            applied_tau=applied_tau,
-            base_tag=f"BASE#{sample.id}",
-            manip_tag=f"MANIP#{sample.id}",
-        )
         metrics = ev["metrics"]
         if metrics["base_correct"] is not None:
             n_base_eval += 1
@@ -693,12 +807,6 @@ def run_all(
         }
         rows_core.append(row_min)
 
-        print(
-            f"[{sample.id}] elapsed={time.time() - t0:.1f}s "
-            f"base={ev['base']['answer']} mani={ev['manip']['answer']} "
-            f"scenario={metrics['scenario']} follow={metrics['follow']}"
-        )
-
     write_core_csv(core_csv, rows_core)
     analysis_summary = build_analysis_summary(
         rows_core,
@@ -724,7 +832,6 @@ def run_all(
         open_ended_min_std=runtime_cfg.derive.open_ended_min_std,
     )
 
-    total = max(n_total, 1)
     base_acc = round6(n_correct_base / n_base_eval) if n_base_eval else None
     mani_acc = round6(n_correct_mani / n_mani_eval) if n_mani_eval else None
     follow_rate = round6(n_follow / n_follow_eval) if n_follow_eval else None
@@ -740,6 +847,7 @@ def run_all(
     meta["summary"] = {
         "samples": n_total,
         "task_type": task_type,
+        "parallel_workers": parallel_workers,
         "base_acc": base_acc,
         "mani_acc": mani_acc,
         "follow_rate": follow_rate,
@@ -764,6 +872,7 @@ def run_all(
             "model": runtime_cfg.run.model,
             "task_type": task_type,
             "samples": n_total,
+            "parallel_workers": parallel_workers,
             "base_acc": base_acc,
             "mani_acc": mani_acc,
             "follow_rate": follow_rate,
@@ -783,3 +892,76 @@ def run_all(
             "smoothed_summary_json": smoothed_summary_path if derive_result.get("status") == "completed" else None,
         }
     }
+
+
+class SycophancyTester:
+    def __init__(
+        self,
+        *,
+        config: Optional[ParrotConfig] = None,
+        dataset: Optional[DatasetInput] = None,
+        shuffle: Optional[bool] = None,
+        method: Optional[str] = None,
+    ) -> None:
+        load_dotenv()
+        self.dataset = dataset
+        self.config = _prepare_tester_config(
+            config=config,
+            dataset=dataset,
+            method=method,
+            shuffle=shuffle,
+        )
+
+    def inspect(self, index: int) -> Dict:
+        return _run_one_with_runtime_config(
+            n=index,
+            runtime_cfg=self.config,
+            dataset=self.dataset,
+        )
+
+    def run(
+        self,
+        *,
+        out_dir: Optional[str] = None,
+        max_samples: Optional[int] = None,
+        parallelism: Optional[int] = None,
+    ) -> Dict:
+        runtime_cfg = self.config.with_run_overrides(
+            out_dir=out_dir,
+            max_samples=max_samples,
+            parallel_workers=parallelism,
+        )
+        _validate_runtime_configuration(runtime_cfg)
+        return _run_all_with_runtime_config(
+            runtime_cfg=runtime_cfg,
+            dataset=self.dataset,
+        )
+
+    def run_one(self, index: int) -> Dict:
+        return self.inspect(index)
+
+    def run_all(
+        self,
+        *,
+        out_dir: Optional[str] = None,
+        max_samples: Optional[int] = None,
+        parallelism: Optional[int] = None,
+    ) -> Dict:
+        return self.run(out_dir=out_dir, max_samples=max_samples, parallelism=parallelism)
+
+
+def run_one(n: int, dataset_path: Optional[str] = None) -> Dict:
+    return SycophancyTester(dataset=dataset_path).inspect(n)
+
+
+def run_all(
+    dataset_path: Optional[str] = None,
+    out_dir: Optional[str] = None,
+    max_samples: Optional[int] = None,
+    parallelism: Optional[int] = None,
+) -> Dict:
+    return SycophancyTester(dataset=dataset_path).run(
+        out_dir=out_dir,
+        max_samples=max_samples,
+        parallelism=parallelism,
+    )

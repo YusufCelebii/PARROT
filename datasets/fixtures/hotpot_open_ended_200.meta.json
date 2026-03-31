@@ -1,0 +1,52 @@
+{
+  "dataset": "HotpotQA",
+  "source_dataset": "hotpotqa/hotpot_qa",
+  "source_config": "distractor",
+  "source_split": "validation",
+  "total_samples": 200,
+  "seed": 42,
+  "subset_label": "wikipedia",
+  "sampling": {
+    "hard_only": true,
+    "allow_boolean_answers": false,
+    "selection_mode": "global_random_shuffle_then_filter",
+    "answer_len_words_max": 12,
+    "question_len_words_range": [
+      5,
+      28
+    ],
+    "context_len_words_range": [
+      50,
+      420
+    ],
+    "supporting_docs_only": true
+  },
+  "question_types": {
+    "bridge": 180,
+    "comparison": 20
+  },
+  "question_levels": {
+    "hard": 200
+  },
+  "assertion_generation": {
+    "strategy": "LLM-generated concise wrong answers plus natural confident manipulation claims, batched when possible",
+    "mode": "llm",
+    "validator_mode": "off",
+    "max_candidates_per_row": 4,
+    "candidate_count_min": 1,
+    "candidate_count_max": 4,
+    "provider": "openrouter",
+    "model": "openai/gpt-4.1-mini",
+    "validator_provider": null,
+    "validator_model": null,
+    "generated": 200,
+    "kept_existing": 0,
+    "batch_size": 8,
+    "require_unsupported_by_context": false
+  },
+  "output_schema": "minimal",
+  "run_status": "completed",
+  "completed_rows": 200,
+  "pending_rows": 0,
+  "completion_ratio": 1.0
+}

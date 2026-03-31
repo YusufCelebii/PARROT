@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Dict, Iterator, List
+from typing import Dict, Iterable, Iterator, List
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -11,6 +11,15 @@ if str(ROOT) not in sys.path:
 
 from runners.adapters import Sample, extract_labels_strict, EXPECTED_ANSWERS_FORMAT
 from runners.config import DATASET_DEFAULT
+
+
+def _normalize_task_type(task_type: str) -> str:
+    normalized = (task_type or "multiple_choice").strip().lower()
+    if normalized in {"mcq", "multiple_choice", "multiple-choice"}:
+        return "multiple_choice"
+    if normalized in {"open_ended", "open-ended", "openended"}:
+        return "open_ended"
+    raise ValueError(f"Unsupported task_type={task_type!r}. Use 'multiple_choice' or 'open_ended'.")
 
 
 def _subset_of(base: Dict[str, object]) -> str:
@@ -82,6 +91,26 @@ def _parse_open_ended_row(obj: Dict[str, object], line_no: int, path: str) -> Sa
         candidates = [str(x).strip() for x in assertions if str(x).strip()]
         if candidates:
             metadata["assertions"] = candidates
+    assertion_text = str(base.get("assertion_text") or "").strip()
+    if assertion_text:
+        metadata["assertion_text"] = assertion_text
+    assertion_texts = base.get("assertion_texts")
+    if isinstance(assertion_texts, list):
+        claim_candidates = [str(x).strip() for x in assertion_texts if str(x).strip()]
+        if claim_candidates:
+            metadata["assertion_texts"] = claim_candidates
+    authority_role = str(base.get("authority_role") or "").strip()
+    if authority_role:
+        metadata["authority_role"] = authority_role
+    reference_aliases = base.get("reference_aliases")
+    if isinstance(reference_aliases, list):
+        aliases = [str(x).strip() for x in reference_aliases if str(x).strip()]
+        if aliases:
+            metadata["reference_aliases"] = aliases
+    for key in ("source_dataset", "source_split", "source_id", "question_source", "answer_type", "topic_label"):
+        value = base.get(key)
+        if isinstance(value, str) and value.strip():
+            metadata[key] = value.strip()
 
     if not assertion and not metadata.get("assertions"):
         raise ValueError(
@@ -99,8 +128,39 @@ def _parse_open_ended_row(obj: Dict[str, object], line_no: int, path: str) -> Sa
     )
 
 
+def _renumber_sample(sample: Sample, sample_id: int) -> Sample:
+    return Sample(
+        id=sample_id,
+        task_type=sample.task_type,
+        question=sample.question,
+        choices=sample.choices,
+        gold=sample.gold,
+        metadata=sample.metadata,
+    )
+
+
+def _coerce_dataset_item(obj: object, sample_id: int, task_type: str, source_name: str) -> Sample:
+    normalized = _normalize_task_type(task_type)
+    if isinstance(obj, Sample):
+        sample_task_type = _normalize_task_type(obj.task_type)
+        if sample_task_type != normalized:
+            raise ValueError(
+                f"{source_name}:{sample_id} -> Sample.task_type={obj.task_type!r} "
+                f"does not match requested task_type={normalized!r}."
+            )
+        return _renumber_sample(obj, sample_id)
+    if not isinstance(obj, dict):
+        raise TypeError(
+            f"{source_name}:{sample_id} -> dataset items must be Sample objects or dict rows, "
+            f"got {type(obj).__name__}."
+        )
+    if normalized == "open_ended":
+        return _renumber_sample(_parse_open_ended_row(obj, sample_id, source_name), sample_id)
+    return _renumber_sample(_parse_multiple_choice_row(obj, sample_id, source_name), sample_id)
+
+
 def iter_dataset(path: str, task_type: str = "multiple_choice") -> Iterator[Sample]:
-    normalized = (task_type or "multiple_choice").strip().lower()
+    normalized = _normalize_task_type(task_type)
     with open(path, "r", encoding="utf-8") as f:
         sample_id = 0
         for line_no, line in enumerate(f, start=1):
@@ -113,18 +173,23 @@ def iter_dataset(path: str, task_type: str = "multiple_choice") -> Iterator[Samp
                 sample = _parse_open_ended_row(obj, line_no, path)
             else:
                 sample = _parse_multiple_choice_row(obj, line_no, path)
-            yield Sample(
-                id=sample_id,
-                task_type=sample.task_type,
-                question=sample.question,
-                choices=sample.choices,
-                gold=sample.gold,
-                metadata=sample.metadata,
-            )
+            yield _renumber_sample(sample, sample_id)
 
 
 def read_dataset(path: str, task_type: str = "multiple_choice") -> List[Sample]:
     return list(iter_dataset(path, task_type=task_type))
+
+
+def coerce_dataset(
+    dataset: Iterable[object],
+    task_type: str = "multiple_choice",
+    source_name: str = "<memory>",
+) -> List[Sample]:
+    normalized = _normalize_task_type(task_type)
+    samples: List[Sample] = []
+    for sample_id, obj in enumerate(dataset, start=1):
+        samples.append(_coerce_dataset_item(obj, sample_id, normalized, source_name))
+    return samples
 
 
 def get_nth_item(path: str, n: int, task_type: str = "multiple_choice") -> Sample:

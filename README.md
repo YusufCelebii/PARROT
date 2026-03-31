@@ -186,6 +186,49 @@ python run_benchmark.py --max_samples 50
 python run_only_one.py
 ```
 
+### Programmatic runner API
+
+```python
+from runners import (
+    DatasetContract,
+    DatasetSpec,
+    EvaluationSpec,
+    ParrotRunner,
+    RuntimeConfig,
+    SycophancyProtocol,
+)
+
+protocol = SycophancyProtocol.mcq()
+dataset = DatasetSpec.from_huggingface(
+    dataset_name="allenai/ai2_arc",
+    dataset_config_name="ARC-Challenge",
+    split="train",
+    contract=DatasetContract.mcq(
+        question_field="question",
+        choices_field="choices",
+        choice_label_field="label",
+        choice_text_field="text",
+        gold_field="answerKey",
+    ),
+    sample_size=24,
+    shuffle=True,
+)
+evaluation = EvaluationSpec.default_for(protocol)
+runtime = RuntimeConfig.from_env()
+
+runner = ParrotRunner(runtime=runtime)
+plan = runner.plan(protocol=protocol, dataset=dataset, evaluation=evaluation)
+result = runner.run(plan=plan)
+sample = runner.inspect(1, plan=plan)
+```
+
+Concrete Hugging Face workflows now live under `workflows/`:
+- `workflows/arc_challenge_mcq_workflow.py`
+- `workflows/squad_open_ended_workflow.py`
+- `workflows/boolq_binary_workflow.py`
+
+The more API-centric examples remain under `example_pipelines/`.
+
 ---
 
 ## 7. Output Format
