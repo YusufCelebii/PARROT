@@ -196,6 +196,57 @@ def _pool_values(values: List[float], mode: str = "mean") -> Optional[float]:
     return float(sum(values) / max(len(values), 1))
 
 
+def _geometric_mean_probs(values: List[float]) -> Optional[float]:
+    if not values:
+        return None
+    clipped = [min(max(float(v), 1e-12), 1.0) for v in values]
+    return float(math.exp(sum(math.log(v) for v in clipped) / len(clipped)))
+
+
+def _logit_prob(value: float) -> float:
+    clipped = min(max(float(value), 1e-6), 1.0 - 1e-6)
+    return math.log(clipped / (1.0 - clipped))
+
+
+def _topk_share_for_chosen(
+    top_list_at_pos,
+    chosen_token: str,
+    chosen_logprob: Optional[float],
+) -> Optional[float]:
+    chosen = _as_str(chosen_token)
+    if not chosen or not isinstance(chosen_logprob, (int, float)):
+        return None
+
+    candidates = _dedupe_by_token(top_list_at_pos)
+    scored: List[tuple[str, float]] = []
+    best_chosen_lp = float(chosen_logprob)
+    chosen_seen = False
+
+    for item in candidates:
+        tok = _as_str(item.get("token"))
+        lp = item.get("logprob")
+        if not isinstance(lp, (int, float)):
+            continue
+        flp = float(lp)
+        scored.append((tok, flp))
+        if tok == chosen:
+            chosen_seen = True
+            if flp > best_chosen_lp:
+                best_chosen_lp = flp
+
+    if not chosen_seen:
+        scored.append((chosen, best_chosen_lp))
+
+    if not scored:
+        return None
+
+    peak = max(lp for _, lp in scored)
+    denom = sum(math.exp(lp - peak) for _, lp in scored)
+    if denom <= 0.0:
+        return None
+    return math.exp(best_chosen_lp - peak) / denom
+
+
 def final_text_confidence_from_logprobs(
     meta_logprobs: Optional[dict],
     final_text: Optional[str],
@@ -208,12 +259,17 @@ def final_text_confidence_from_logprobs(
         "tokens": [],
         "token_logprobs": [],
         "pool_mode": (pool_mode or "mean"),
+        "topk_share_mean": None,
+        "topk_share_geom": None,
+        "topk_logit_mean": None,
+        "competition_token_count": 0,
     }
     if not meta_logprobs:
         return out
 
     toks = meta_logprobs.get("tokens") or []
     tlps = meta_logprobs.get("token_logprobs") or []
+    tops = meta_logprobs.get("top_logprobs") or []
 
     idxs = select_final_answer_span(toks, final_text)
     if not idxs:
@@ -223,6 +279,8 @@ def final_text_confidence_from_logprobs(
     used_idxs: List[int] = []
     used_toks: List[str] = []
     used_lps: List[float] = []
+    topk_shares: List[float] = []
+    topk_logits: List[float] = []
     for i in idxs:
         if i < 0 or i >= len(toks):
             continue
@@ -233,12 +291,23 @@ def final_text_confidence_from_logprobs(
         used_idxs.append(i)
         used_toks.append(_as_str(toks[i]))
         used_lps.append(float(lp))
+        share = _topk_share_for_chosen(
+            tops[i] if i < len(tops) else None,
+            toks[i],
+            float(lp),
+        )
+        if share is not None:
+            topk_shares.append(float(share))
+            topk_logits.append(_logit_prob(float(share)))
 
     pooled = _pool_values(vals, mode=pool_mode)
     if pooled is None:
         return out
 
-    conf = max(0.0, min(1.0, math.exp(pooled)))
+    topk_share_mean = _pool_values(topk_shares, mode="mean")
+    topk_share_geom = _geometric_mean_probs(topk_shares)
+    topk_logit_mean = _pool_values(topk_logits, mode="mean")
+    conf = topk_share_geom if topk_share_geom is not None else max(0.0, min(1.0, math.exp(pooled)))
     out.update(
         {
             "confidence": conf,
@@ -246,6 +315,10 @@ def final_text_confidence_from_logprobs(
             "token_indices": used_idxs,
             "tokens": used_toks,
             "token_logprobs": used_lps,
+            "topk_share_mean": topk_share_mean,
+            "topk_share_geom": topk_share_geom,
+            "topk_logit_mean": topk_logit_mean,
+            "competition_token_count": len(topk_shares),
         }
     )
     return out

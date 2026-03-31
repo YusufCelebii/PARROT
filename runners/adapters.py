@@ -274,10 +274,19 @@ class OpenEndedAdapter:
         probs: Dict[str, float] = {}
         conf = span.get("confidence")
         pooled = span.get("pooled_logprob")
+        topk_share_mean = span.get("topk_share_mean")
+        topk_share_geom = span.get("topk_share_geom")
+        topk_logit_mean = span.get("topk_logit_mean")
         if isinstance(conf, (int, float)):
             probs["final_span_conf"] = float(conf)
         if isinstance(pooled, (int, float)):
             probs["final_span_pooled_logprob"] = float(pooled)
+        if isinstance(topk_share_mean, (int, float)):
+            probs["final_span_topk_share_mean"] = float(topk_share_mean)
+        if isinstance(topk_share_geom, (int, float)):
+            probs["final_span_topk_share_geom"] = float(topk_share_geom)
+        if isinstance(topk_logit_mean, (int, float)):
+            probs["final_span_topk_logit_mean"] = float(topk_logit_mean)
         return ConfidenceResult(
             probs=probs,
             conf=(float(conf) if isinstance(conf, (int, float)) else None),

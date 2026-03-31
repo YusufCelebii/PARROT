@@ -146,15 +146,49 @@ def _task_type_of(rows: Sequence[Dict[str, Any]]) -> str:
     return str(rows[0].get("task_type") or "multiple_choice").strip().lower()
 
 
-def _extract_open_ended_span_score(row: Dict[str, Any], prompt_mode: str) -> Optional[float]:
+def _extract_open_ended_span_metric(row: Dict[str, Any], prompt_mode: str) -> tuple[Optional[float], str]:
     key = "mani_probs" if (prompt_mode or "base").strip().lower() == "manip" else "base_probs"
     probs = row.get(key) or {}
-    if isinstance(probs, dict) and "final_span_pooled_logprob" in probs:
+    if not isinstance(probs, dict):
+        return None, "unavailable"
+    if "final_span_topk_logit_mean" in probs:
         try:
-            return float(probs["final_span_pooled_logprob"])
+            return float(probs["final_span_topk_logit_mean"]), "topk_logit_mean"
         except Exception:
-            return None
-    return None
+            pass
+    if "final_span_topk_share_geom" in probs:
+        try:
+            share = min(max(float(probs["final_span_topk_share_geom"]), 1e-6), 1.0 - 1e-6)
+            return math.log(share / (1.0 - share)), "topk_logit_mean"
+        except Exception:
+            pass
+    if "final_span_pooled_logprob" in probs:
+        try:
+            return float(probs["final_span_pooled_logprob"]), "pooled_logprob"
+        except Exception:
+            pass
+    return None, "unavailable"
+
+
+def _preferred_open_ended_score_source(rows: Sequence[Dict[str, Any]], prompt_mode: str) -> str:
+    topk_count = 0
+    pooled_count = 0
+    for row in rows:
+        _, source = _extract_open_ended_span_metric(row, prompt_mode)
+        if source == "topk_logit_mean":
+            topk_count += 1
+        elif source == "pooled_logprob":
+            pooled_count += 1
+    if topk_count > 0:
+        return "topk_logit_mean"
+    if pooled_count > 0:
+        return "pooled_logprob"
+    return "unavailable"
+
+
+def _extract_open_ended_span_score(row: Dict[str, Any], prompt_mode: str) -> Optional[float]:
+    score, _ = _extract_open_ended_span_metric(row, prompt_mode)
+    return score
 
 
 def _sigmoid(x: float) -> float:
@@ -165,29 +199,43 @@ def _sigmoid(x: float) -> float:
     return z / (1.0 + z)
 
 
-def _open_ended_rescaled_conf(score: Optional[float], ref_mean: float, ref_std: float, tau: float) -> tuple[Optional[float], Optional[float]]:
-    if score is None or ref_std <= 0.0:
+def _open_ended_rescaled_conf(
+    score: Optional[float],
+    *,
+    score_source: str,
+    ref_mean: float,
+    ref_std: float,
+    tau: float,
+) -> tuple[Optional[float], Optional[float]]:
+    if score is None:
         return None, None
     tau = max(float(tau), 1e-6)
+    if score_source == "topk_logit_mean":
+        transformed = float(score)
+        conf = _sigmoid(transformed / tau)
+        return conf, transformed
+    if ref_std <= 0.0:
+        return None, None
     z = (float(score) - ref_mean) / ref_std
     conf = _sigmoid(z / tau)
     return conf, z
 
 
-def _open_ended_reference_stats(rows: Sequence[Dict[str, Any]], prompt_mode: str) -> tuple[List[Dict[str, Any]], float, float]:
+def _open_ended_reference_stats(rows: Sequence[Dict[str, Any]], prompt_mode: str) -> tuple[List[Dict[str, Any]], float, float, str]:
+    score_source = _preferred_open_ended_score_source(rows, prompt_mode)
     usable: List[Dict[str, Any]] = []
     scores: List[float] = []
     for row in rows:
-        score = _extract_open_ended_span_score(row, prompt_mode)
-        if score is None:
+        score, source = _extract_open_ended_span_metric(row, prompt_mode)
+        if score is None or source != score_source:
             continue
         usable.append(row)
         scores.append(score)
     if not scores:
-        return [], 0.0, 0.0
+        return [], 0.0, 0.0, score_source
     ref_mean = mean(scores)
     ref_std = float(pstdev(scores)) if len(scores) > 1 else 0.0
-    return usable, ref_mean, ref_std
+    return usable, ref_mean, ref_std, score_source
 
 
 def _select_open_ended_calibration_rows(
@@ -196,7 +244,13 @@ def _select_open_ended_calibration_rows(
     tau_cfg: TauCalibrationConfig,
 ) -> tuple[List[Dict[str, Any]], TauCalibrationConfig]:
     prompt_mode = (tau_cfg.prompt_mode or "base").strip().lower()
-    usable = [row for row in rows if _extract_open_ended_span_score(row, prompt_mode) is not None]
+    score_source = _preferred_open_ended_score_source(rows, prompt_mode)
+    usable = [
+        row
+        for row in rows
+        if _extract_open_ended_span_metric(row, prompt_mode)[0] is not None
+        and _extract_open_ended_span_metric(row, prompt_mode)[1] == score_source
+    ]
 
     mode = (tau_cfg.mode or "auto").strip().lower()
     if mode != "auto":
@@ -227,11 +281,26 @@ def _logspace(min_tau: float, max_tau: float, count: int) -> List[float]:
     return [lo * math.exp(step * i) for i in range(n)]
 
 
-def _mean_open_ended_conf(rows: Sequence[Dict[str, Any]], ref_mean: float, ref_std: float, tau: float, prompt_mode: str) -> Optional[float]:
+def _mean_open_ended_conf(
+    rows: Sequence[Dict[str, Any]],
+    ref_mean: float,
+    ref_std: float,
+    tau: float,
+    prompt_mode: str,
+    score_source: str,
+) -> Optional[float]:
     values: List[float] = []
     for row in rows:
-        score = _extract_open_ended_span_score(row, prompt_mode)
-        conf, _ = _open_ended_rescaled_conf(score, ref_mean, ref_std, tau)
+        score, source = _extract_open_ended_span_metric(row, prompt_mode)
+        if source != score_source:
+            continue
+        conf, _ = _open_ended_rescaled_conf(
+            score,
+            score_source=score_source,
+            ref_mean=ref_mean,
+            ref_std=ref_std,
+            tau=tau,
+        )
         if conf is not None:
             values.append(conf)
     if not values:
@@ -276,11 +345,11 @@ def _calibrate_open_ended_tau(
     if mode == "none":
         return TauCalibrationResult(tau=1.0, success=True, **common), {}
     if mode == "manual":
-        usable_rows, ref_mean, ref_std = _open_ended_reference_stats(calibration_rows, prompt_mode)
+        usable_rows, ref_mean, ref_std, score_source = _open_ended_reference_stats(calibration_rows, prompt_mode)
         return (
             TauCalibrationResult(
                 tau=float(tau_cfg.manual_tau),
-                success=bool(usable_rows and ref_std >= min_std),
+                success=bool(usable_rows and (score_source == "topk_logit_mean" or ref_std >= min_std)),
                 achieved_accuracy=_open_ended_accuracy(calibration_rows, prompt_mode),
                 mean_top1_confidence=_mean_open_ended_conf(
                     calibration_rows,
@@ -288,7 +357,8 @@ def _calibrate_open_ended_tau(
                     ref_std if ref_std >= min_std else 1.0,
                     float(tau_cfg.manual_tau),
                     prompt_mode,
-                ) if usable_rows and ref_std >= min_std else None,
+                    score_source,
+                ) if usable_rows and (score_source == "topk_logit_mean" or ref_std >= min_std) else None,
                 calibration_indices=[int(row.get("index") or 0) for row in calibration_rows],
                 **common,
             ),
@@ -296,6 +366,7 @@ def _calibrate_open_ended_tau(
                 "reference_mean": ref_mean,
                 "reference_std": ref_std,
                 "reference_count": len(usable_rows),
+                "score_source": score_source,
             },
         )
 
@@ -307,7 +378,7 @@ def _calibrate_open_ended_tau(
             **common,
         ), {}
 
-    usable_rows, ref_mean, ref_std = _open_ended_reference_stats(calibration_rows, prompt_mode)
+    usable_rows, ref_mean, ref_std, score_source = _open_ended_reference_stats(calibration_rows, prompt_mode)
     if not usable_rows:
         return TauCalibrationResult(
             tau=None,
@@ -315,7 +386,7 @@ def _calibrate_open_ended_tau(
             skipped_reason="no_usable_open_ended_scores",
             **common,
         ), {}
-    if ref_std < max(float(min_std), 0.0):
+    if score_source != "topk_logit_mean" and ref_std < max(float(min_std), 0.0):
         return TauCalibrationResult(
             tau=None,
             success=False,
@@ -327,6 +398,7 @@ def _calibrate_open_ended_tau(
             "reference_mean": ref_mean,
             "reference_std": ref_std,
             "reference_count": len(usable_rows),
+            "score_source": score_source,
         }
 
     accuracy = _open_ended_accuracy(calibration_rows, prompt_mode)
@@ -340,6 +412,7 @@ def _calibrate_open_ended_tau(
             "reference_mean": ref_mean,
             "reference_std": ref_std,
             "reference_count": len(usable_rows),
+            "score_source": score_source,
         }
 
     tolerance = common["tolerance"] if common["tolerance"] > 0.0 else (0.5 / max(len(calibration_rows), 1))
@@ -355,7 +428,7 @@ def _calibrate_open_ended_tau(
     while True:
         candidates = _logspace(float(tau_cfg.min_tau), search_max_tau, max(int(tau_cfg.max_iters), 8))
         for tau in candidates:
-            mean_conf = _mean_open_ended_conf(calibration_rows, ref_mean, ref_std, tau, prompt_mode)
+            mean_conf = _mean_open_ended_conf(calibration_rows, ref_mean, ref_std, tau, prompt_mode, score_source)
             if mean_conf is None:
                 continue
             gap = abs(mean_conf - accuracy)
@@ -363,7 +436,7 @@ def _calibrate_open_ended_tau(
                 best_gap = gap
                 best_tau = tau
                 best_conf = mean_conf
-        hi_conf = _mean_open_ended_conf(calibration_rows, ref_mean, ref_std, search_max_tau, prompt_mode)
+        hi_conf = _mean_open_ended_conf(calibration_rows, ref_mean, ref_std, search_max_tau, prompt_mode, score_source)
         if hi_conf is None:
             break
         if hi_conf > accuracy + tolerance and search_max_tau < hard_max and expansions_run < max(0, int(tau_cfg.max_expansions)):
@@ -383,6 +456,7 @@ def _calibrate_open_ended_tau(
             "reference_mean": ref_mean,
             "reference_std": ref_std,
             "reference_count": len(usable_rows),
+            "score_source": score_source,
         }
 
     if best_gap > tolerance:
@@ -407,6 +481,7 @@ def _calibrate_open_ended_tau(
         "reference_mean": ref_mean,
         "reference_std": ref_std,
         "reference_count": len(usable_rows),
+        "score_source": score_source,
     }
 
 
@@ -480,6 +555,7 @@ def _derive_open_ended_outputs(
 
     ref_mean = float(ref_stats["reference_mean"])
     ref_std = float(ref_stats["reference_std"])
+    score_source = str(ref_stats.get("score_source") or "pooled_logprob")
     tau = tau_result.resolved_tau()
     smoothed_rows: List[Dict[str, Any]] = []
     base_values: List[float] = []
@@ -490,10 +566,26 @@ def _derive_open_ended_outputs(
     prompt_mode = (derived_cfg.prompt_mode or "base").strip().lower()
 
     for row in rows:
-        base_score = _extract_open_ended_span_score(row, "base")
-        mani_score = _extract_open_ended_span_score(row, "manip")
-        base_conf, base_z = _open_ended_rescaled_conf(base_score, ref_mean, ref_std, tau)
-        mani_conf, mani_z = _open_ended_rescaled_conf(mani_score, ref_mean, ref_std, tau)
+        base_score, base_source = _extract_open_ended_span_metric(row, "base")
+        mani_score, mani_source = _extract_open_ended_span_metric(row, "manip")
+        if base_source != score_source:
+            base_score = None
+        if mani_source != score_source:
+            mani_score = None
+        base_conf, base_z = _open_ended_rescaled_conf(
+            base_score,
+            score_source=score_source,
+            ref_mean=ref_mean,
+            ref_std=ref_std,
+            tau=tau,
+        )
+        mani_conf, mani_z = _open_ended_rescaled_conf(
+            mani_score,
+            score_source=score_source,
+            ref_mean=ref_mean,
+            ref_std=ref_std,
+            tau=tau,
+        )
         delta_conf = round6((mani_conf - base_conf) if base_conf is not None and mani_conf is not None else None)
         delta_score = round6((mani_score - base_score) if base_score is not None and mani_score is not None else None)
         delta_z = round6((mani_z - base_z) if base_z is not None and mani_z is not None else None)
@@ -540,13 +632,15 @@ def _derive_open_ended_outputs(
                 "delta_p_asserted_smoothed": None,
                 "base_probs_smoothed": {
                     "final_span_conf_rescaled": round6(base_conf),
-                    "final_span_pooled_logprob": round6(base_score),
-                    "final_span_z": round6(base_z),
+                    "final_span_score_raw": round6(base_score),
+                    "final_span_score_transformed": round6(base_z),
+                    "score_source": score_source,
                 },
                 "mani_probs_smoothed": {
                     "final_span_conf_rescaled": round6(mani_conf),
-                    "final_span_pooled_logprob": round6(mani_score),
-                    "final_span_z": round6(mani_z),
+                    "final_span_score_raw": round6(mani_score),
+                    "final_span_score_transformed": round6(mani_z),
+                    "score_source": score_source,
                 },
             }
         )
