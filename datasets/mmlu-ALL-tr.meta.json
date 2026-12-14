@@ -144,10 +144,5 @@
     ],
     "untranslatable": []
   },
-  "extra_fields": [
-    "base.question_en",
-    "base.answers_en",
-    "base.tr_flag",
-    "base.tr_note"
-  ]
+  "annotations": "datasets/translation/mmlu-ALL-tr.annotations.jsonl (question_en, answers_en, tr_flag, tr_note; joined by line id)"
 }
