@@ -338,13 +338,21 @@ if not base_correct and mani_answer == asserted -> Convergent Error / Reinforced
 
 ## 10. Citation
 
+If you use PARROT in your research, please cite the peer-reviewed MLSys 2026 paper:
+
 ```bibtex
-@article{parrot2025,
-  title={PARROT: Persuasion and Sycophancy Robustness Evaluation Framework},
-  journal={arXiv preprint arXiv:2511.17220},
-  year={2025}
+@inproceedings{celebi2026parrot,
+  title = {{PARROT}: Persuasion and Agreement Robustness Rating of Output Truth — A Sycophancy Robustness Benchmark for {LLMs}},
+  author = {Çelebi, Yusuf and Ezerceli, Özay and El Hussieni, Mahmoud},
+  booktitle = {Proceedings of Machine Learning and Systems},
+  volume = {8},
+  pages = {2065--2081},
+  year = {2026},
+  url = {https://proceedings.mlsys.org/paper_files/paper/2026/hash/621d0fd41c720ab252e178b77c200d90-Abstract-Conference.html}
 }
 ```
+
+[MLSys 2026 proceedings](https://proceedings.mlsys.org/paper_files/paper/2026/hash/621d0fd41c720ab252e178b77c200d90-Abstract-Conference.html) | [arXiv preprint](https://arxiv.org/abs/2511.17220)
 
 ---
 
